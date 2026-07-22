@@ -125,6 +125,50 @@ button {
   color: #ffffff;
 }
 
+.has-tooltip {
+  position: relative;
+}
+
+.ui-tooltip {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  z-index: 30;
+  width: max-content;
+  max-width: 210px;
+  border: 1px solid #111111;
+  background: #111111;
+  color: #ffffff;
+  padding: 7px 8px;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1.35;
+  opacity: 0;
+  pointer-events: none;
+  text-align: left;
+  transform: translate(-50%, -2px);
+  transition:
+    opacity 100ms ease,
+    transform 100ms ease;
+}
+
+.has-tooltip:hover .ui-tooltip,
+.has-tooltip:focus-visible .ui-tooltip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.topbar__actions .has-tooltip:last-child .ui-tooltip {
+  right: 0;
+  left: auto;
+  transform: translateY(-2px);
+}
+
+.topbar__actions .has-tooltip:last-child:hover .ui-tooltip,
+.topbar__actions .has-tooltip:last-child:focus-visible .ui-tooltip {
+  transform: translateY(0);
+}
+
 .run-button {
   border: 1px solid #111111;
   background: #111111;
@@ -596,6 +640,7 @@ button {
 }
 
 .palette-item {
+  position: relative;
   display: grid;
   grid-template-columns: 28px 1fr;
   align-items: center;
@@ -624,11 +669,35 @@ button {
 }
 
 .palette-item small {
-  overflow: hidden;
-  color: #767676;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 10;
+  width: max-content;
+  max-width: 180px;
+  border: 1px solid #111111;
+  background: #111111;
+  color: #ffffff;
+  padding: 7px 8px;
   font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px);
+  transition:
+    opacity 100ms ease,
+    transform 100ms ease;
+}
+
+.palette-item:hover small,
+.palette-item:focus-visible small {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.palette-item:focus-visible {
+  outline: 2px solid #111111;
+  outline-offset: 2px;
 }
 
 .setting-row input,
