@@ -449,7 +449,7 @@ describe("WorkflowRunner", () => {
       });
     const env = { AI: { run: aiRun } } as unknown as Env;
     const step = {
-      do: async (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
+      do: (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
     } as unknown as WorkflowStep;
 
     await expect(
@@ -514,7 +514,7 @@ describe("WorkflowRunner", () => {
       },
     } as unknown as Env;
     const step = {
-      do: async (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
+      do: (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
     } as unknown as WorkflowStep;
 
     await expect(

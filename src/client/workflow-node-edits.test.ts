@@ -119,7 +119,6 @@ describe("updateWorkflowNodeDetail", () => {
 
     expect(updated).toMatchObject({ data: { label: "Weekly status", output: { type: "emails" } } });
   });
-
 });
 
 describe("updateWorkflowNodeText", () => {

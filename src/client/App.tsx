@@ -770,40 +770,40 @@ function WorkflowEditor({
               <p>{getNodeEditorDescription(selectedNode)}</p>
             </div>
             <section className="connection-settings">
-                <button
-                  className="settings-action"
-                  type="button"
-                  onClick={() => setEditingConnections((editing) => !editing)}
-                >
-                  <span>{editingConnections ? "Done editing" : "Edit connectors"}</span>
-                  <span aria-hidden="true">{editingConnections ? "✓" : "→"}</span>
-                </button>
-                {editingConnections && (
-                  <div className="connection-picker">
-                    <strong>Connect inputs from</strong>
-                    {(document?.nodes ?? [])
-                      .filter(({ id }) => id !== selectedNode.id)
-                      .map((node) => {
-                        const connected = (document?.edges ?? []).some(
-                          (edge) => edge.source === node.id && edge.target === selectedNode.id,
-                        );
-                        return (
-                          <button
-                            className={connected ? "is-connected" : ""}
-                            key={node.id}
-                            type="button"
-                            onClick={() => toggleIncomingConnection(node.id)}
-                          >
-                            <span>
-                              <small>{node.type}</small>
-                              <b>{node.data.label}</b>
-                            </span>
-                            <i aria-hidden="true">{connected ? "✓" : "+"}</i>
-                          </button>
-                        );
-                      })}
-                  </div>
-                )}
+              <button
+                className="settings-action"
+                type="button"
+                onClick={() => setEditingConnections((editing) => !editing)}
+              >
+                <span>{editingConnections ? "Done editing" : "Edit connectors"}</span>
+                <span aria-hidden="true">{editingConnections ? "✓" : "→"}</span>
+              </button>
+              {editingConnections && (
+                <div className="connection-picker">
+                  <strong>Connect inputs from</strong>
+                  {(document?.nodes ?? [])
+                    .filter(({ id }) => id !== selectedNode.id)
+                    .map((node) => {
+                      const connected = (document?.edges ?? []).some(
+                        (edge) => edge.source === node.id && edge.target === selectedNode.id,
+                      );
+                      return (
+                        <button
+                          className={connected ? "is-connected" : ""}
+                          key={node.id}
+                          type="button"
+                          onClick={() => toggleIncomingConnection(node.id)}
+                        >
+                          <span>
+                            <small>{node.type}</small>
+                            <b>{node.data.label}</b>
+                          </span>
+                          <i aria-hidden="true">{connected ? "✓" : "+"}</i>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
             </section>
             <SettingField label="Name">
               <input
@@ -1652,9 +1652,7 @@ export function App() {
   const [page, setPage] = useState<Page>(() =>
     typeof window === "undefined" ? "builder" : pageFromPath(window.location.pathname),
   );
-  const [runState, setRunState] = useState<"idle" | "starting" | "started" | "error">(
-    "idle",
-  );
+  const [runState, setRunState] = useState<"idle" | "starting" | "started" | "error">("idle");
   const hasLocalChanges = useRef(false);
   const source = history.present;
   const setSource = useCallback((nextSource: string, group?: string) => {

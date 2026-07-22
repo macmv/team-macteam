@@ -176,12 +176,9 @@ export const OutputNode = Schema.Struct({
 export type OutputNode = typeof OutputNode.Type;
 
 /** Any node accepted by the workflow document. */
-export const WorkflowNode = Schema.Union([
-  InputNode,
-  ConnectorNode,
-  DeciderNode,
-  OutputNode,
-]).pipe(Schema.toTaggedUnion("type"));
+export const WorkflowNode = Schema.Union([InputNode, ConnectorNode, DeciderNode, OutputNode]).pipe(
+  Schema.toTaggedUnion("type"),
+);
 /** Any node accepted by the workflow document. */
 export type WorkflowNode = typeof WorkflowNode.Type;
 

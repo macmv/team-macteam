@@ -141,10 +141,7 @@ describe("worker", () => {
     await expect(response.json()).resolves.toEqual({ instanceId: "workflow-123" });
     expect(create).toHaveBeenCalledWith({
       id: expect.any(String),
-      params: {
-        browserSessionId: browserId,
-        source: INITIAL_WORKFLOW_SOURCE,
-      },
+      params: { browserSessionId: browserId, source: INITIAL_WORKFLOW_SOURCE },
     });
     expect(idFromName).toHaveBeenCalledWith(`v1:${browserId}`);
     expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ method: "GET" }));
