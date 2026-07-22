@@ -141,5 +141,8 @@ describe("workflow document", () => {
     expect(parsed.success.nodes.find(({ id }) => id === "connector-kimi")).toMatchObject({
       data: { prompt: "make a log query" },
     });
+    expect(parsed.success.nodes.find(({ id }) => id === "connector-decide")).toMatchObject({
+      data: { model: "@cf/meta/llama-4-scout-17b-16e-instruct" },
+    });
   });
 });
