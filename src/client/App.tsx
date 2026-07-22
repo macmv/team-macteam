@@ -261,7 +261,21 @@ function WorkflowEditor({
   );
 
   useEffect(() => {
-    setFlowNodes(document?.nodes.map((node) => toFlowNode(node)) ?? []);
+    setFlowNodes((currentNodes) => {
+      if (document === undefined) return [];
+      const currentById = new Map(currentNodes.map((node) => [node.id, node]));
+      return document.nodes.map((workflowNode) => {
+        const projected = toFlowNode(workflowNode);
+        const current = currentById.get(projected.id);
+        if (current === undefined) return projected;
+        return {
+          ...current,
+          type: projected.type,
+          position: projected.position,
+          data: projected.data,
+        };
+      });
+    });
   }, [document]);
 
   const updateDocument = useCallback(
@@ -272,10 +286,12 @@ function WorkflowEditor({
   const onNodesChange = useCallback(
     (changes: Array<NodeChange<FlowNode>>) => {
       if (document === undefined) return;
-      setFlowNodes((nodes) => applyNodeChanges(changes, nodes));
+      const visualChanges = changes.filter(
+        ({ type }) => type === "position" || type === "dimensions" || type === "select",
+      );
+      if (visualChanges.length > 0) setFlowNodes((nodes) => applyNodeChanges(visualChanges, nodes));
       const persistedChanges = changes.filter(
-        (change) =>
-          change.type === "remove" || (change.type === "position" && change.dragging !== true),
+        (change) => change.type === "position" && change.dragging !== true,
       );
       if (persistedChanges.length === 0) return;
       const nodes = applyNodeChanges(persistedChanges, document.nodes.map(toFlowNode)).map(
@@ -393,9 +409,10 @@ function WorkflowEditor({
           </div>
         ) : (
           <ReactFlow<FlowNode, WorkflowEdge>
-            nodes={flowNodes.map((node) => ({ ...node, selected: node.id === selectedNodeId }))}
+            nodes={flowNodes}
             edges={[...document.edges]}
             nodeTypes={NODE_TYPES}
+            deleteKeyCode={null}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
