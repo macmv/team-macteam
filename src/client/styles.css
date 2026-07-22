@@ -262,6 +262,7 @@ button {
 }
 
 .step-node {
+  position: relative;
   display: grid;
   width: 220px;
   min-height: 74px;
@@ -316,6 +317,14 @@ button {
   height: 8px;
   border: 1px solid #111111;
   background: #ffffff;
+}
+
+.step-node > .react-flow__handle-left {
+  left: -4px;
+}
+
+.step-node > .react-flow__handle-right {
+  right: -4px;
 }
 
 .react-flow__edge-path {
