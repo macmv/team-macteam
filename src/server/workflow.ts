@@ -621,11 +621,13 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
           },
         )
         .catch(async (cause: unknown) => {
+          const error = cause instanceof Error ? cause.message : String(cause);
+          logs.push({ type: "error", message: error });
           await recordAction(this.env, event.payload.browserSessionId, event.instanceId, {
             ...baseAction,
             status: "failed",
             completedAt: new Date().toISOString(),
-            error: cause instanceof Error ? cause.message : String(cause),
+            error,
             ...(logs.length > 0 ? { logs } : {}),
           });
           throw cause;

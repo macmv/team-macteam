@@ -427,8 +427,22 @@ describe("WorkflowRunner", () => {
       ],
       edges: [{ id: "choice", source: "decide", target: "allowed" }],
     };
+    const actionUpdates: Array<{
+      status: string;
+      error?: string;
+      logs?: ReadonlyArray<{ type: string; message?: string }>;
+    }> = [];
     const env = {
       AI: { run: vi.fn().mockResolvedValue({ response: "I choose allowed." }) },
+      BROWSER_SESSION: {
+        idFromName: vi.fn().mockReturnValue("object-id"),
+        get: vi.fn().mockReturnValue({
+          fetch: vi.fn(async (request: Request) => {
+            actionUpdates.push(await request.json());
+            return new Response(null, { status: 204 });
+          }),
+        }),
+      },
     } as unknown as Env;
     const step = {
       do: async (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
@@ -449,6 +463,13 @@ describe("WorkflowRunner", () => {
         step,
       ),
     ).rejects.toThrow(/^Decider decide did not return valid JSON$/u);
+
+    expect(actionUpdates.findLast(({ status }) => status === "failed")).toMatchObject({
+      error: "Decider decide did not return valid JSON",
+      logs: expect.arrayContaining([
+        { type: "error", message: "Decider decide did not return valid JSON" },
+      ]),
+    });
   });
 
   it("fails when a decider returns an instance ID that is not an outgoing choice", async () => {

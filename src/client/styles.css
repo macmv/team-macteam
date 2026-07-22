@@ -454,6 +454,11 @@ button {
   background: #fafafa;
 }
 
+.node-log-entry--error {
+  border-left-color: #b42318;
+  background: #fff1f0;
+}
+
 .node-log-entry small {
   color: #737373;
   font:

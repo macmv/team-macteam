@@ -1207,6 +1207,7 @@ type WorkflowInstance = {
     readonly error?: string;
     readonly logs?: ReadonlyArray<
       | { readonly type: "message"; readonly message: string }
+      | { readonly type: "error"; readonly message: string }
       | { readonly type: "ai-chat"; readonly role: "user" | "assistant"; readonly content: string }
       | { readonly type: "decision"; readonly nextInstanceId: string }
     >;

@@ -18,6 +18,7 @@ type AssetsBinding = { fetch(request: Request): Promise<Response> };
 type BrowserSessionNamespace = DurableObjectNamespace;
 export type WorkflowActionLog =
   | { readonly type: "message"; readonly message: string }
+  | { readonly type: "error"; readonly message: string }
   | { readonly type: "ai-chat"; readonly role: "user" | "assistant"; readonly content: string }
   | { readonly type: "decision"; readonly nextInstanceId: string };
 export type WorkflowActionRecord = {
