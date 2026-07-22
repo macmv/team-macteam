@@ -27,6 +27,7 @@ import {
   type DragEvent,
 } from "react";
 import { loadBrowserWorkflow, saveBrowserWorkflow } from "./browser-workflow.ts";
+import faviconUrl from "./favicon.svg";
 import { renderSitePreview } from "./site-preview.ts";
 import { WorkflowChat } from "./WorkflowChat.tsx";
 import { StepNode, toFlowNode, type FlowNode } from "./StepNode.tsx";
@@ -1437,7 +1438,7 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <span className="brand__mark">C</span>
+          <img className="brand__mark" src={faviconUrl} alt="" />
           <strong>Cascade</strong>
           <span className="badge">Workflow Builder</span>
           <nav className="topnav" aria-label="Primary">

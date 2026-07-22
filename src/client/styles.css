@@ -75,16 +75,9 @@ button {
 }
 
 .brand__mark {
-  display: grid;
   width: 31px;
   height: 31px;
-  place-items: center;
-  border-radius: 50%;
-  background: #111111;
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: -0.04em;
+  object-fit: contain;
 }
 
 .brand strong {
