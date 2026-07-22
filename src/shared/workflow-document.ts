@@ -2,9 +2,24 @@ import { Result, Schema } from "effect";
 import { parse, type ParseError } from "jsonc-parser";
 import {
   WorkflowDocument as WorkflowDocumentSchema,
+  type OutputNode,
   type WorkflowDocument,
   type WorkflowNode,
 } from "./workflow-schema.ts";
+
+const OUTPUT_DEFAULT_LABELS = {
+  text: "Markdown output",
+  csv: "Export CSV",
+  emails: "Send Email",
+  site: "Generate Site",
+} as const;
+
+function isDefaultOutputLabel(node: OutputNode): boolean {
+  return (
+    node.data.label === OUTPUT_DEFAULT_LABELS[node.data.output.type] ||
+    (node.data.output.type === "text" && node.data.label === "Markdown report")
+  );
+}
 
 export type { WorkflowDocument, WorkflowEdge, WorkflowNode } from "./workflow-schema.ts";
 
@@ -279,7 +294,16 @@ export function updateWorkflowNodeDetail(
                     bindings: [],
                   }
                 : { type: "text" as const, format: "markdown" as const };
-        return { ...node, data: { ...node.data, output } };
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            label: isDefaultOutputLabel(node)
+              ? OUTPUT_DEFAULT_LABELS[output.type]
+              : node.data.label,
+            output,
+          },
+        };
       }
       if (node.data.output.type === "csv") {
         if (field === "delimiter")
@@ -392,7 +416,7 @@ export function makeWorkflowNode(
         type,
         position,
         data: {
-          label: "Markdown report",
+          label: OUTPUT_DEFAULT_LABELS.text,
           description: "Publish the transformed result",
           output: { type: "text", format: "markdown" },
         },

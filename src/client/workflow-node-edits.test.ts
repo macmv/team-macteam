@@ -67,6 +67,40 @@ describe("updateWorkflowNodeDetail", () => {
     });
   });
 
+  it("replaces a default output label when the output type changes", () => {
+    const node: OutputNode = {
+      id: "markdown",
+      type: "output",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Markdown output",
+        description: "",
+        output: { type: "text", format: "markdown" },
+      },
+    };
+
+    const updated = updateWorkflowNodeDetail(node, "outputType", "emails");
+
+    expect(updated).toMatchObject({ data: { label: "Send Email", output: { type: "emails" } } });
+  });
+
+  it("preserves a custom output label when the output type changes", () => {
+    const node: OutputNode = {
+      id: "custom",
+      type: "output",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Weekly status",
+        description: "",
+        output: { type: "text", format: "markdown" },
+      },
+    };
+
+    const updated = updateWorkflowNodeDetail(node, "outputType", "emails");
+
+    expect(updated).toMatchObject({ data: { label: "Weekly status", output: { type: "emails" } } });
+  });
+
   it("switches a trigger to a scheduled configuration", () => {
     const node: TriggerNode = {
       id: "trigger",
