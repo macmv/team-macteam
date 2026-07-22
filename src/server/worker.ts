@@ -1,6 +1,6 @@
 import { Effect, Result, Schema } from "effect";
 import { SaveWorkflowSourceRequest, WorkflowSourceResponse } from "../shared/workflow-schema.ts";
-import { parseWorkflowDocument, serializeWorkflowDocument } from "../shared/workflow-document.ts";
+import { formatWorkflowForEditor, parseWorkflowDocument } from "../shared/workflow-document.ts";
 
 const BROWSER_COOKIE = "__Host-team_browser";
 const WORKFLOW_SOURCE_KEY = "workflowSource";
@@ -26,8 +26,29 @@ export type Env = {
 };
 
 type AssistantMessage = { role: "user" | "assistant"; content: string };
+type AssistantMode = "workflow" | "text";
 
-function extractAssistantJson(response: unknown): { message: string; source?: string } | undefined {
+const WORKFLOW_SCHEMA_PROMPT = `The complete workflow JSON schema is:
+- root: { schemaVersion: 1, name: non-empty string, nodes: node[], edges: edge[] }
+- every node: { id: unique non-empty string, type, position: { x: number, y: number }, data }
+- trigger data: { label, description, trigger }, where trigger is { type: "manual", payload } OR { type: "scheduled", cron, payload } OR { type: "reactive", event, payload }
+- input data: { label, description, input }, where input is { type: "jira", url, jql } OR { type: "workers-observability", url, accountId, query }
+- connector data: { label, model, prompt, bindings: [{ name, sourceNodeId, selector }] }
+- decider data: { label, model, prompt }
+- output data: { label, description, output }, where output is { type: "text", format: "markdown" } OR { type: "csv", delimiter, includeHeaders } OR { type: "emails", recipients: string[], subject } OR { type: "site", projectName, files: [{ path, content }], runtime: "sandbox" | "container", database: "durable-object" | "d1", bindings: [{ name, sourceNodeId }] }
+- edge: { id: non-empty string, source: existing node id, target: existing node id }`;
+
+function assistantSystemPrompt(mode: AssistantMode, workflow: unknown): string {
+  const context = `This product is a visual Cloudflare workflow builder. Its canvas is backed by a versioned JSON/JSONC document. It supports manual, scheduled, and reactive triggers; Jira and Workers Observability inputs; Workers AI connector and decider nodes; and text, CSV, email, and generated-site outputs.\n\nCURRENT WORKFLOW:\n${JSON.stringify(workflow, null, 2)}`;
+  if (mode === "text") {
+    return `You are the knowledgeable text assistant inside this workflow builder. Answer the user's questions clearly using the product context and current workflow below. Explain possible edits, but do not claim to apply changes and do not generate a replacement workflow unless explicitly asked to show an example. Respond ONLY with JSON shaped {"message":"your answer"}; never include source.\n\n${context}`;
+  }
+  return `You are the workflow-generation assistant inside this visual workflow builder. Create or edit workflows from natural-language requests. If essential details are ambiguous and different choices would materially change the workflow, ask one concise clarifying question and respond ONLY with {"message":"your question","clarification":true}; do not include source. Otherwise, return the COMPLETE updated workflow, never a patch or fragment. Preserve schemaVersion 1, use unique node and edge IDs, ensure every edge endpoint and binding sourceNodeId exists, and lay nodes out left-to-right with readable spacing. Use valid absolute URLs and use @cf/meta/llama-3.3-70b-instruct-fp8-fast as the default AI model. Do not invent fields or node types. Respond ONLY with JSON shaped {"message":"brief summary","source":"the complete workflow serialized as a JSON string"}. The source field is required for every non-clarification response.\n\n${WORKFLOW_SCHEMA_PROMPT}\n\n${context}`;
+}
+
+function extractAssistantJson(
+  response: unknown,
+): { message: string; source?: string; clarification?: boolean } | undefined {
   const text =
     typeof response === "string"
       ? response
@@ -39,7 +60,17 @@ function extractAssistantJson(response: unknown): { message: string; source?: st
     const value: unknown = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
     if (typeof value !== "object" || value === null || !("message" in value)) return undefined;
     const source = (value as { source?: unknown }).source;
-    return { message: String(value.message), ...(typeof source === "string" ? { source } : {}) };
+    return {
+      message: String(value.message),
+      ...((value as { clarification?: unknown }).clarification === true
+        ? { clarification: true }
+        : {}),
+      ...(typeof source === "string"
+        ? { source }
+        : typeof source === "object" && source !== null
+          ? { source: JSON.stringify(source) }
+          : {}),
+    };
   } catch {
     return undefined;
   }
@@ -49,7 +80,7 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
   if (request.method !== "POST")
     return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
   const body = (await request.json().catch(() => undefined)) as
-    | { messages?: unknown; source?: unknown }
+    | { messages?: unknown; source?: unknown; mode?: unknown }
     | undefined;
   if (body === undefined || typeof body.source !== "string" || !Array.isArray(body.messages))
     return Response.json(
@@ -72,7 +103,10 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
   if (messages.length === 0)
     return Response.json({ error: "At least one message is required" }, { status: 400 });
 
-  const system = `You are the AI copilot inside a visual workflow builder. You can answer questions and directly edit the workflow. The workflow schema is represented by the current valid JSON below. Preserve schemaVersion 1 and only use the node shapes already present. Inputs may be jira or workers-observability; connectors use a Workers AI model, prompt, and bindings; outputs may be text, csv, emails, or site. When asked to create or edit, return the COMPLETE updated workflow as JSON (not JSONC) in source. Keep node IDs unique, all edge endpoints valid, and lay nodes left-to-right. Respond ONLY with JSON shaped {"message":"brief explanation","source":"complete JSON string when changed"}. Omit source when no edit is needed.\n\nCURRENT WORKFLOW:\n${JSON.stringify(parsed.success)}`;
+  const mode: AssistantMode = body.mode === "text" ? "text" : "workflow";
+  if (body.mode !== undefined && body.mode !== "workflow" && body.mode !== "text")
+    return Response.json({ error: "Assistant mode must be workflow or text" }, { status: 400 });
+  const system = assistantSystemPrompt(mode, parsed.success);
   try {
     const result = await env.AI.run(
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -82,6 +116,9 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
     const answer = extractAssistantJson(result);
     if (answer === undefined)
       return Response.json({ error: "The model returned an unreadable response" }, { status: 502 });
+    if (mode === "workflow" && answer.source === undefined && answer.clarification !== true)
+      return Response.json({ error: "The model did not return workflow JSON" }, { status: 502 });
+    if (mode === "text") delete answer.source;
     if (answer.source !== undefined) {
       const updated = parseWorkflowDocument(answer.source);
       if (Result.isFailure(updated))
@@ -89,9 +126,12 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
           { error: "The model proposed an invalid workflow; no changes were applied" },
           { status: 422 },
         );
-      answer.source = serializeWorkflowDocument(updated.success);
+      // Keep model output out of the editor until it has passed both validation and
+      // the human-readable formatting stage used by the default workflow.
+      answer.source = formatWorkflowForEditor(updated.success);
     }
-    return Response.json(answer);
+    const { clarification: _, ...response } = answer;
+    return Response.json(response);
   } catch {
     return Response.json({ error: "The AI assistant is unavailable" }, { status: 502 });
   }

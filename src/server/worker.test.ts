@@ -111,6 +111,7 @@ describe("worker", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           source: INITIAL_WORKFLOW_SOURCE,
+          mode: "workflow",
           messages: [{ role: "user", content: "Rename this workflow" }],
         }),
       }),
@@ -120,13 +121,77 @@ describe("worker", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       message: "I updated the workflow.",
-      source: expect.stringContaining('"schemaVersion": 1'),
+      source: expect.stringMatching(
+        /^\/\/ This JSONC document is the source of truth for the canvas\.\n\{\n  "schemaVersion": 1,/u,
+      ),
     });
     expect(run).toHaveBeenCalledWith(
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       expect.objectContaining({ messages: expect.any(Array) }),
       { gateway: { id: "test-gateway" } },
     );
+  });
+
+  it("answers in text mode without applying workflow source", async () => {
+    const { env, run } = createEnv();
+    run.mockResolvedValueOnce({
+      response: JSON.stringify({ message: "This workflow triages Jira issues." }),
+    });
+    const response = await worker.fetch(
+      new Request("https://example.com/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: INITIAL_WORKFLOW_SOURCE,
+          mode: "text",
+          messages: [{ role: "user", content: "What does this do?" }],
+        }),
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      message: "This workflow triages Jira issues.",
+    });
+    expect(run).toHaveBeenCalledWith(
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      expect.objectContaining({
+        messages: expect.arrayContaining([
+          expect.objectContaining({
+            content: expect.stringContaining("knowledgeable text assistant"),
+          }),
+        ]),
+      }),
+      { gateway: { id: "test-gateway" } },
+    );
+  });
+
+  it("asks for clarification without changing the workflow", async () => {
+    const { env, run } = createEnv();
+    run.mockResolvedValueOnce({
+      response: JSON.stringify({
+        message: "Which data source should the workflow use?",
+        clarification: true,
+      }),
+    });
+    const response = await worker.fetch(
+      new Request("https://example.com/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: INITIAL_WORKFLOW_SOURCE,
+          mode: "workflow",
+          messages: [{ role: "user", content: "Make me a workflow" }],
+        }),
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      message: "Which data source should the workflow use?",
+    });
   });
 
   it("does not apply an invalid AI workflow edit", async () => {

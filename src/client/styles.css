@@ -439,6 +439,28 @@ button {
   background: #111;
   color: #fff !important;
 }
+.assistant-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid #111;
+}
+.assistant-mode-tabs button {
+  border: 0;
+  border-right: 1px solid #111;
+  background: #f4f4f0;
+  padding: 9px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.assistant-mode-tabs button:last-child {
+  border-right: 0;
+}
+.assistant-mode-tabs button.is-active {
+  background: #111;
+  color: #fff;
+}
 .workflow-chat__messages {
   flex: 1;
   overflow-y: auto;
@@ -459,6 +481,26 @@ button {
   white-space: pre-wrap;
   font-size: 11px;
   line-height: 1.55;
+}
+.chat-message pre {
+  max-height: 240px;
+  overflow: auto;
+  margin: 8px 0 0;
+  border: 1px solid #bbb;
+  background: #f4f4f0;
+  padding: 8px;
+  white-space: pre;
+  font-size: 9px;
+  line-height: 1.45;
+}
+.chat-workflow-json {
+  margin-top: 8px;
+}
+.chat-workflow-json small {
+  color: #287a3d;
+}
+.chat-workflow-json pre {
+  margin-top: 4px;
 }
 .chat-message--user {
   margin-left: 35px;

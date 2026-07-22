@@ -1,4 +1,5 @@
 export type ChatMessage = { readonly role: "user" | "assistant"; readonly content: string };
+export type AssistantMode = "workflow" | "text";
 
 export type ChatResponse = { readonly message: string; readonly source?: string };
 
@@ -6,11 +7,12 @@ export type ChatResponse = { readonly message: string; readonly source?: string 
 export async function chatWithWorkflow(
   messages: ReadonlyArray<ChatMessage>,
   source: string,
+  mode: AssistantMode,
 ): Promise<ChatResponse> {
   const response = await fetch("/api/assistant", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages, source }),
+    body: JSON.stringify({ messages, source, mode }),
   });
   const body: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {

@@ -64,6 +64,11 @@ export function serializeWorkflowDocument(document: WorkflowDocument): string {
   return `// This JSONC document is the source of truth for the canvas.\n${JSON.stringify(value, null, 2)}\n`;
 }
 
+/** Convert a validated AI workflow into the same human-readable JSONC used by the editor. */
+export function formatWorkflowForEditor(document: WorkflowDocument): string {
+  return serializeWorkflowDocument(document);
+}
+
 /** Construct a new node with defaults appropriate for its node type. */
 export function makeWorkflowNode(
   type: WorkflowNode["type"],
