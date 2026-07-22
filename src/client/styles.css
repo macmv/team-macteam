@@ -777,6 +777,83 @@ button {
 .settings-dropdown__menu button.is-active {
   font-weight: 700;
 }
+
+.settings-action {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid #111111;
+  background: #ffffff;
+  padding: 9px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.settings-action:hover {
+  background: #111111;
+  color: #ffffff;
+}
+
+.connection-settings {
+  display: grid;
+  gap: 8px;
+}
+
+.connection-picker {
+  display: grid;
+  border: 1px solid #111111;
+  padding: 4px;
+}
+
+.connection-picker > strong {
+  padding: 7px 8px;
+  color: #737373;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.connection-picker button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 0;
+  background: #ffffff;
+  padding: 8px;
+  text-align: left;
+}
+
+.connection-picker button:hover,
+.connection-picker button.is-connected {
+  background: #111111;
+  color: #ffffff;
+}
+
+.connection-picker button span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.connection-picker button small {
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.connection-picker button b {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-picker button i {
+  font-style: normal;
+}
 .setting-row--checkbox {
   align-items: center;
   cursor: pointer;
@@ -883,6 +960,8 @@ button {
   height: 8px;
   border: 1px solid #111111;
   background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .step-node > .react-flow__handle-top {

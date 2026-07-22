@@ -78,6 +78,7 @@ describe("worker", () => {
       new Request("https://example.com/api/workflows", {
         method: "POST",
         headers: { Cookie: `__Host-team_browser=${browserId}` },
+        body: JSON.stringify({ reportDate: "2026-07-22" }),
       }),
       env,
     );
@@ -86,10 +87,25 @@ describe("worker", () => {
     await expect(response.json()).resolves.toEqual({ instanceId: "workflow-123" });
     expect(create).toHaveBeenCalledWith({
       id: expect.any(String),
-      params: { browserSessionId: browserId, source: INITIAL_WORKFLOW_SOURCE },
+      params: {
+        browserSessionId: browserId,
+        source: INITIAL_WORKFLOW_SOURCE,
+        payload: { reportDate: "2026-07-22" },
+      },
     });
     expect(idFromName).toHaveBeenCalledWith(`v1:${browserId}`);
     expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ method: "GET" }));
+  });
+
+  it("rejects an invalid trigger payload", async () => {
+    const { env, create } = createEnv();
+    const response = await worker.fetch(
+      new Request("https://example.com/api/workflows", { method: "POST", body: "{" }),
+      env,
+    );
+
+    expect(response.status).toBe(400);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("rejects a run when the browser has no saved workflow", async () => {

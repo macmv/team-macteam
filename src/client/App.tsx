@@ -6,19 +6,21 @@ import {
   BackgroundVariant,
   Controls,
   Panel as ReactFlowPanel,
+  MarkerType,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
-  type Connection,
   type EdgeChange,
   type NodeChange,
 } from "@xyflow/react";
+import { createSmartEdge } from "@tisoap/react-flow-smart-edge";
 import { Effect, Result } from "effect";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { loadBrowserWorkflow, saveBrowserWorkflow } from "./browser-workflow.ts";
 import { renderSitePreview } from "./site-preview.ts";
 import { WorkflowChat } from "./WorkflowChat.tsx";
 import { fromFlowNode, StepNode, toFlowNode, type FlowNode } from "./StepNode.tsx";
+import { AI_GATEWAY_AUTO_MODEL } from "../shared/workflow-schema.ts";
 import {
   INITIAL_WORKFLOW_SOURCE,
   makeWorkflowNode,
@@ -48,6 +50,18 @@ const NODE_TYPES = {
   connector: StepNode,
   decider: StepNode,
   output: StepNode,
+} as const;
+
+const SmartWorkflowEdge = createSmartEdge("smoothstep", {
+  floating: true,
+  gridRatio: 10,
+  nodePadding: 16,
+  hops: { borderRadius: 6 },
+});
+const EDGE_TYPES = { smart: SmartWorkflowEdge } as const;
+const DEFAULT_EDGE_OPTIONS = {
+  type: "smart",
+  markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "#111111" },
 } as const;
 
 const AI_MODELS = [
@@ -253,6 +267,7 @@ function WorkflowEditor({
 }: WorkflowEditorProps) {
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
+  const [editingConnections, setEditingConnections] = useState(false);
   const { fitView, screenToFlowPosition } = useReactFlow<FlowNode, WorkflowEdge>();
   const document = Result.isSuccess(parsed) ? parsed.success : undefined;
   const selectedNode = document?.nodes.find(({ id }) => id === selectedNodeId);
@@ -315,14 +330,6 @@ function WorkflowEditor({
     [document, updateDocument],
   );
 
-  const onConnect = useCallback(
-    (connection: Connection) => {
-      if (document === undefined) return;
-      updateDocument({ ...document, edges: addEdge(connection, [...document.edges]) });
-    },
-    [document, updateDocument],
-  );
-
   const onDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
@@ -337,6 +344,7 @@ function WorkflowEditor({
       );
       updateDocument({ ...document, nodes: [...document.nodes, node] });
       setSelectedNodeId(id);
+      setEditingConnections(type !== "trigger");
       onShowSourceChange(false);
     },
     [document, onShowSourceChange, screenToFlowPosition, updateDocument],
@@ -370,6 +378,29 @@ function WorkflowEditor({
     });
     setSelectedNodeId(undefined);
   }, [document, selectedNode, updateDocument]);
+
+  const toggleIncomingConnection = useCallback(
+    (upstreamNodeId: string) => {
+      if (document === undefined || selectedNode === undefined) return;
+      const existing = document.edges.find(
+        (edge) => edge.source === upstreamNodeId && edge.target === selectedNode.id,
+      );
+      const edges =
+        existing === undefined
+          ? addEdge(
+              {
+                source: upstreamNodeId,
+                target: selectedNode.id,
+                sourceHandle: null,
+                targetHandle: null,
+              },
+              [...document.edges],
+            )
+          : document.edges.filter(({ id }) => id !== existing.id);
+      updateDocument({ ...document, edges });
+    },
+    [document, selectedNode, updateDocument],
+  );
 
   return (
     <div className="builder">
@@ -413,9 +444,10 @@ function WorkflowEditor({
             edges={[...document.edges]}
             nodeTypes={NODE_TYPES}
             deleteKeyCode={null}
+            edgeTypes={EDGE_TYPES}
+            defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
             onDrop={onDrop}
             onDragOver={(event) => {
               event.preventDefault();
@@ -423,6 +455,7 @@ function WorkflowEditor({
             }}
             onNodeClick={(_event, node) => {
               setSelectedNodeId(node.id);
+              setEditingConnections(false);
               onShowSourceChange(false);
             }}
             fitView
@@ -470,11 +503,49 @@ function WorkflowEditor({
         </div>
         {showAssistant ? (
           <WorkflowChat source={source} onSourceChange={onSourceChange} />
-        ) : !showSource && selectedNode !== undefined ? (
+        ) : !showSource && document !== undefined && selectedNode !== undefined ? (
           <div className="node-settings">
             <div className="node-settings__header">
               <h2>{selectedNode.data.label}</h2>
             </div>
+            {selectedNode.type !== "trigger" && (
+              <section className="connection-settings">
+                <button
+                  className="settings-action"
+                  type="button"
+                  onClick={() => setEditingConnections((editing) => !editing)}
+                >
+                  <span>{editingConnections ? "Done editing" : "Edit connectors"}</span>
+                  <span aria-hidden="true">{editingConnections ? "✓" : "→"}</span>
+                </button>
+                {editingConnections && (
+                  <div className="connection-picker">
+                    <strong>Connect inputs from</strong>
+                    {(document?.nodes ?? [])
+                      .filter(({ id }) => id !== selectedNode.id)
+                      .map((node) => {
+                        const connected = (document?.edges ?? []).some(
+                          (edge) => edge.source === node.id && edge.target === selectedNode.id,
+                        );
+                        return (
+                          <button
+                            className={connected ? "is-connected" : ""}
+                            key={node.id}
+                            type="button"
+                            onClick={() => toggleIncomingConnection(node.id)}
+                          >
+                            <span>
+                              <small>{node.type}</small>
+                              <b>{node.data.label}</b>
+                            </span>
+                            <i aria-hidden="true">{connected ? "✓" : "+"}</i>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
+              </section>
+            )}
             <SettingField label="Name">
               <input
                 value={selectedNode.data.label}
@@ -587,7 +658,10 @@ function WorkflowEditor({
                   <SettingDropdown
                     value={selectedNode.data.model}
                     options={[
-                      ...(AI_MODELS.includes(selectedNode.data.model as (typeof AI_MODELS)[number])
+                      { value: AI_GATEWAY_AUTO_MODEL, label: "AI Gateway · Automatic" },
+                      ...(AI_MODELS.includes(
+                        selectedNode.data.model as (typeof AI_MODELS)[number],
+                      ) || selectedNode.data.model === AI_GATEWAY_AUTO_MODEL
                         ? []
                         : [{ value: selectedNode.data.model, label: selectedNode.data.model }]),
                       ...AI_MODELS.map((model) => ({
@@ -1003,22 +1077,26 @@ export function App() {
     "idle",
   );
 
-  const triggerWorkflow = useCallback(async (payloadSource: string) => {
-    setTriggerState("starting");
-    try {
-      const payload: unknown = JSON.parse(payloadSource);
-      const response = await fetch("/api/workflows", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!response.ok) throw new Error("Workflow did not start");
-      setTriggerState("started");
-      window.setTimeout(() => setTriggerState("idle"), 2_000);
-    } catch {
-      setTriggerState("error");
-    }
-  }, []);
+  const triggerWorkflow = useCallback(
+    async (payloadSource: string) => {
+      setTriggerState("starting");
+      try {
+        const payload: unknown = JSON.parse(payloadSource);
+        await Effect.runPromise(saveBrowserWorkflow(source));
+        const response = await fetch("/api/workflows", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!response.ok) throw new Error("Workflow did not start");
+        setTriggerState("started");
+        window.setTimeout(() => setTriggerState("idle"), 2_000);
+      } catch {
+        setTriggerState("error");
+      }
+    },
+    [source],
+  );
 
   useEffect(() => {
     let active = true;

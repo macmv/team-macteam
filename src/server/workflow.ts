@@ -1,22 +1,25 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 import {
   parseWorkflowDocument,
   type WorkflowDocument,
   type WorkflowNode,
 } from "../shared/workflow-document.ts";
-import type {
-  ConnectorNode,
-  CsvOutput,
-  DeciderNode,
-  EmailsOutput,
-  InputNode,
-  JiraInput,
-  OutputNode,
-  SiteOutput,
-  WorkersObservabilityInput,
+import {
+  AI_GATEWAY_AUTO_MODEL,
+  type ConnectorNode,
+  type CsvOutput,
+  type DeciderNode,
+  type EmailsOutput,
+  type InputNode,
+  type JiraInput,
+  type OutputNode,
+  SiteOutput as SiteOutputSchema,
+  type SiteOutput,
+  type WorkersObservabilityInput,
 } from "../shared/workflow-schema.ts";
 import type { Env } from "./worker.ts";
+import { buildConnectorPrompt } from "./connector-prompt.ts";
 
 export type JsonValue =
   | null
@@ -27,7 +30,11 @@ export type JsonValue =
   | { [key: string]: JsonValue };
 
 /** The persisted source is passed by value so a run cannot change underneath an instance. */
-export type WorkflowRequest = { readonly browserSessionId: string; readonly source: string };
+export type WorkflowRequest = {
+  readonly browserSessionId: string;
+  readonly source: string;
+  readonly payload: JsonValue;
+};
 
 type NodeResults = Record<string, JsonValue>;
 
@@ -47,6 +54,17 @@ async function responseJson(response: Response, action: string): Promise<JsonVal
     throw new Error(`${action} failed with HTTP ${response.status}: ${detail}`);
   }
   return (await response.json()) as JsonValue;
+}
+
+function isJsonRecord(value: JsonValue | undefined): value is { [key: string]: JsonValue } {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function aiGatewayResult(body: JsonValue): JsonValue {
+  if (!isJsonRecord(body) || !Array.isArray(body.choices)) return body;
+  const first = body.choices[0];
+  if (!isJsonRecord(first) || !isJsonRecord(first.message)) return body;
+  return typeof first.message.content === "string" ? first.message.content : body;
 }
 
 function apiEndpoint(base: URL, path: string): URL {
@@ -151,9 +169,18 @@ async function runConnector(
       .map(({ source }) => [source, sourceResult(results, source)]),
   );
   const bindings = { ...connectedBindings, ...explicitBindings };
-  const response = (await env.AI.run(node.data.model, {
-    prompt: `${node.data.prompt}\n\nBindings:\n${JSON.stringify(bindings, null, 2)}`,
-  })) as Record<string, unknown>;
+  const prompt = `${buildConnectorPrompt(document, node)}\n\nBindings:\n${JSON.stringify(bindings, null, 2)}`;
+  if (node.data.model === AI_GATEWAY_AUTO_MODEL) {
+    const response = await env.AI.gateway("default").run({
+      provider: "compat",
+      endpoint: "chat/completions",
+      headers: {},
+      query: { model: AI_GATEWAY_AUTO_MODEL, messages: [{ role: "user", content: prompt }] },
+    });
+    const body = await responseJson(response, "AI Gateway dynamic route");
+    return aiGatewayResult(body);
+  }
+  const response = (await env.AI.run(node.data.model, { prompt })) as Record<string, unknown>;
   return (typeof response.response === "string" ? response.response : response) as JsonValue;
 }
 
@@ -276,19 +303,6 @@ async function sendEmails(value: JsonValue, output: EmailsOutput, env: Env): Pro
   };
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (character) => {
-    const entities: Record<string, string> = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    };
-    return entities[character]!;
-  });
-}
-
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -329,16 +343,44 @@ async function deploySite(output: SiteOutput, results: NodeResults, env: Env): P
   const bindings = Object.fromEntries(
     output.bindings.map(({ name, sourceNodeId }) => [name, sourceResult(results, sourceNodeId)]),
   );
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(output.projectName)}</title></head><body><main><h1>${escapeHtml(output.projectName)}</h1><pre>${escapeHtml(JSON.stringify(bindings, null, 2))}</pre></main></body></html>`;
-  const hash = await sha256(html);
+  if (output.files.length === 0) throw new Error("Site output requires at least one source file");
+  const manifest: Record<string, string> = {};
   const form = new FormData();
-  form.set("manifest", JSON.stringify({ "/index.html": hash }));
-  form.set(hash, new Blob([html], { type: "text/html; charset=utf-8" }), hash);
+  for (const file of output.files) {
+    if (file.path.startsWith("/") || file.path.split("/").includes("..")) {
+      throw new Error(`Site file path must be repository-relative: ${file.path}`);
+    }
+    const content = file.content.replaceAll("__SITE_BINDINGS__", JSON.stringify(bindings));
+    const hash = await sha256(content);
+    manifest[`/${file.path}`] = hash;
+    const contentType = file.path.endsWith(".html")
+      ? "text/html; charset=utf-8"
+      : file.path.endsWith(".css")
+        ? "text/css; charset=utf-8"
+        : file.path.endsWith(".ts") || file.path.endsWith(".js")
+          ? "text/javascript; charset=utf-8"
+          : "text/plain; charset=utf-8";
+    form.set(hash, new Blob([content], { type: contentType }), hash);
+  }
+  form.set("manifest", JSON.stringify(manifest));
   const deployment = await cloudflareApi(env, `${projectPath}/deployments`, {
     method: "POST",
     body: form,
   });
   return { projectName: output.projectName, deployment: deployment?.result ?? null };
+}
+
+function generatedSiteOutput(value: JsonValue, configured: SiteOutput): SiteOutput {
+  let candidate: unknown = value;
+  if (typeof value === "string") {
+    try {
+      candidate = JSON.parse(value);
+    } catch {
+      return configured;
+    }
+  }
+  const decoded = Schema.decodeUnknownResult(SiteOutputSchema)(candidate);
+  return Result.isSuccess(decoded) ? { ...configured, files: decoded.success.files } : configured;
 }
 
 async function runOutput(
@@ -356,7 +398,7 @@ async function runOutput(
     case "emails":
       return sendEmails(value, node.data.output, env);
     case "site":
-      return deploySite(node.data.output, results, env);
+      return deploySite(generatedSiteOutput(value, node.data.output), results, env);
   }
 }
 
@@ -420,6 +462,9 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
         async (): Promise<string> => {
           let result: JsonValue = null;
           switch (node.type) {
+            case "trigger":
+              result = event.payload.payload;
+              break;
             case "input":
               result = await runInput(node, this.env);
               break;

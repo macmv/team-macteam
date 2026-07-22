@@ -12,6 +12,8 @@ vi.mock("cloudflare:workers", () => ({
 }));
 
 import type { WorkflowDocument } from "../shared/workflow-document.ts";
+import { AI_GATEWAY_AUTO_MODEL } from "../shared/workflow-schema.ts";
+import { SITE_AUTHORING_PROMPT } from "./site-authoring-prompt.ts";
 import type { Env } from "./worker.ts";
 import { WorkflowRunner, type WorkflowRequest } from "./workflow.ts";
 
@@ -70,7 +72,7 @@ const document: WorkflowDocument = {
       position: { x: 200, y: 200 },
       data: {
         label: "AI review",
-        model: "@cf/test/model",
+        model: AI_GATEWAY_AUTO_MODEL,
         prompt: "Review the report.",
         bindings: [],
       },
@@ -127,6 +129,50 @@ const document: WorkflowDocument = {
 afterEach(() => vi.restoreAllMocks());
 
 describe("WorkflowRunner", () => {
+  it("passes the request payload from a trigger to downstream nodes", async () => {
+    const triggerDocument: WorkflowDocument = {
+      schemaVersion: 1,
+      name: "Triggered output",
+      nodes: [
+        {
+          id: "trigger",
+          type: "trigger",
+          position: { x: 0, y: 0 },
+          data: { label: "Manual", description: "", trigger: { type: "manual", payload: "{}" } },
+        },
+        {
+          id: "output",
+          type: "output",
+          position: { x: 100, y: 0 },
+          data: { label: "Output", description: "", output: { type: "text", format: "markdown" } },
+        },
+      ],
+      edges: [{ id: "trigger-output", source: "trigger", target: "output" }],
+    };
+    const env = {} as Env;
+    const step = {
+      do: (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
+    } as unknown as WorkflowStep;
+    const event: WorkflowEvent<WorkflowRequest> = {
+      payload: {
+        browserSessionId: "browser-id",
+        source: JSON.stringify(triggerDocument),
+        payload: { requestedBy: "Byron" },
+      },
+      timestamp: new Date(),
+      instanceId: "instance-id",
+      workflowName: "workflow-runner",
+    };
+
+    const result = await new WorkflowRunner({} as ExecutionContext, env).run(event, step);
+
+    expect(result).toEqual({
+      browserSessionId: "browser-id",
+      workflowName: "Triggered output",
+      outputs: { output: '{\n  "requestedBy": "Byron"\n}' },
+    });
+  });
+
   it("executes every action declared by the workflow schema", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = new URL(
@@ -145,9 +191,12 @@ describe("WorkflowRunner", () => {
       return Response.json({ success: true, result: {} });
     });
     const aiRun = vi.fn().mockResolvedValue({ response: "weekly report" });
+    const gatewayRun = vi
+      .fn()
+      .mockResolvedValue(Response.json({ choices: [{ message: { content: "weekly report" } }] }));
     const send = vi.fn().mockResolvedValue({ messageId: "message-1" });
     const env = {
-      AI: { run: aiRun },
+      AI: { run: aiRun, gateway: () => ({ run: gatewayRun }) },
       SEND_EMAIL: { send },
       EMAIL_FROM: "reports@example.com",
       CLOUDFLARE_API_TOKEN: "cloudflare-token",
@@ -159,7 +208,7 @@ describe("WorkflowRunner", () => {
     const step = { do: stepDo } as unknown as WorkflowStep;
     const source = JSON.stringify(document);
     const event: WorkflowEvent<WorkflowRequest> = {
-      payload: { browserSessionId: "browser-id", source },
+      payload: { browserSessionId: "browser-id", source, payload: { requestedBy: "Byron" } },
       timestamp: new Date(),
       instanceId: "instance-id",
       workflowName: "workflow-runner",
@@ -181,11 +230,18 @@ describe("WorkflowRunner", () => {
     expect(stepDo).toHaveBeenCalledTimes(8);
     expect(aiRun).toHaveBeenCalledWith(
       "@cf/test/model",
-      expect.objectContaining({ prompt: expect.stringContaining('"TEAM-1"') }),
+      expect.objectContaining({ prompt: expect.stringContaining(SITE_AUTHORING_PROMPT) }),
     );
-    expect(aiRun).toHaveBeenCalledWith(
-      "@cf/test/model",
-      expect.objectContaining({ prompt: expect.stringContaining('"ai": "weekly report"') }),
+    expect(gatewayRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "compat",
+        query: expect.objectContaining({
+          model: AI_GATEWAY_AUTO_MODEL,
+          messages: [
+            expect.objectContaining({ content: expect.stringContaining("weekly report") }),
+          ],
+        }),
+      }),
     );
     expect(send).toHaveBeenCalledWith({
       from: "reports@example.com",
@@ -200,6 +256,21 @@ describe("WorkflowRunner", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/pages/projects/weekly-report/deployments"),
       expect.objectContaining({ method: "POST", body: expect.any(FormData) }),
+    );
+    const deploymentCall = fetchMock.mock.calls.find(([input]) =>
+      String(input).includes("/pages/projects/weekly-report/deployments"),
+    );
+    const deploymentForm = deploymentCall?.[1]?.body;
+    expect(deploymentForm).toBeInstanceOf(FormData);
+    if (!(deploymentForm instanceof FormData)) throw new Error("Expected deployment form data");
+    expect(deploymentForm.get("manifest")).toBe(
+      JSON.stringify({
+        "/index.html": await crypto.subtle
+          .digest("SHA-256", new TextEncoder().encode("<main>Weekly report</main>"))
+          .then((digest) =>
+            [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+          ),
+      }),
     );
   });
 

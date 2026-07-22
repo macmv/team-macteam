@@ -7,7 +7,7 @@ const WORKFLOW_SOURCE_KEY = "workflowSource";
 const WORKFLOW_INSTANCES_KEY = "workflowInstances";
 
 export { WorkflowRunner } from "./workflow.ts";
-import type { WorkflowRequest } from "./workflow.ts";
+import type { JsonValue, WorkflowRequest } from "./workflow.ts";
 
 type AssetsBinding = { fetch(request: Request): Promise<Response> };
 type BrowserSessionNamespace = DurableObjectNamespace;
@@ -162,6 +162,15 @@ function browserCookie(browserId: string): string {
 }
 
 async function startWorkflow(request: Request, env: Env): Promise<Response> {
+  let payload: JsonValue = null;
+  const requestBody = await request.text();
+  if (requestBody !== "") {
+    try {
+      payload = JSON.parse(requestBody) as JsonValue;
+    } catch {
+      return Response.json({ error: "Request body must be valid JSON" }, { status: 400 });
+    }
+  }
   const existingBrowserId = readCookie(request, BROWSER_COOKIE);
   const browserSessionId = existingBrowserId ?? crypto.randomUUID();
   const sessionId = env.BROWSER_SESSION.idFromName(`v1:${browserSessionId}`);
@@ -179,7 +188,7 @@ async function startWorkflow(request: Request, env: Env): Promise<Response> {
 
   const instance = await env.WORKFLOW.create({
     id: crypto.randomUUID(),
-    params: { browserSessionId, source: decoded.success.source },
+    params: { browserSessionId, source: decoded.success.source, payload },
   });
   await env.BROWSER_SESSION.get(sessionId).fetch(
     new Request("https://browser-session/instances", {

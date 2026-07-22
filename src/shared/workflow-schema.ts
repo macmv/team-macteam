@@ -1,5 +1,8 @@
 import { Schema } from "effect";
 
+/** Connector model value that delegates selection to AI Gateway's automatic dynamic route. */
+export const AI_GATEWAY_AUTO_MODEL = "dynamic/auto";
+
 /** A named value supplied to an AI connector by another node. */
 export const ConnectorBinding = Schema.Struct({
   name: Schema.NonEmptyString,
