@@ -1235,6 +1235,33 @@ button {
   border-color: #d4d4d4;
 }
 
+.history-controls {
+  position: absolute;
+  z-index: 5;
+  right: 15px;
+  bottom: 15px;
+  display: flex;
+  gap: 6px;
+}
+
+.history-controls button {
+  border: 1px solid #111111;
+  background: #ffffff;
+  padding: 7px 10px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.history-controls button:hover:not(:disabled) {
+  background: #111111;
+  color: #ffffff;
+}
+
+.history-controls button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
 .react-flow__attribution {
   display: none;
 }

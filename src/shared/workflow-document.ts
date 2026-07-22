@@ -299,7 +299,7 @@ export function makeWorkflowNode(
         type,
         position,
         data: {
-          label: "AI decider",
+          label: "AI Decider",
           model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
           prompt: "Choose the best next step from the available outputs.",
         },

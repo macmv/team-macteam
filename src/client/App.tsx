@@ -21,7 +21,15 @@ import {
 } from "@xyflow/react";
 import { createSmartEdge } from "@tisoap/react-flow-smart-edge";
 import { Effect, Result } from "effect";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
 import { loadBrowserWorkflow, saveBrowserWorkflow } from "./browser-workflow.ts";
 import { renderSitePreview } from "./site-preview.ts";
 import { WorkflowChat } from "./WorkflowChat.tsx";
@@ -49,11 +57,11 @@ const PALETTE: ReadonlyArray<{
   { type: "input", label: "Input", mark: "↳", description: "Import source data" },
   {
     type: "connector",
-    label: "AI connector",
+    label: "AI Connector",
     mark: "◇",
     description: "Transform data with an AI prompt",
   },
-  { type: "decider", label: "AI decider", mark: "?", description: "Choose the next step" },
+  { type: "decider", label: "AI Decider", mark: "?", description: "Choose the next step" },
   { type: "output", label: "Output", mark: "↗", description: "Publish the result" },
 ];
 
@@ -169,7 +177,11 @@ function isWorkflowNodeType(value: string): value is WorkflowNode["type"] {
 
 type WorkflowEditorProps = {
   readonly source: string;
-  readonly onSourceChange: (source: string) => void;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly onSourceChange: (source: string, historyGroup?: string) => void;
+  readonly onUndo: () => void;
+  readonly onRedo: () => void;
   readonly showSource: boolean;
   readonly onShowSourceChange: (showSource: boolean) => void;
   readonly onTrigger: (payload: string) => Promise<void>;
@@ -180,7 +192,11 @@ type WorkflowEditorProps = {
 
 function WorkflowEditor({
   source,
+  canUndo,
+  canRedo,
   onSourceChange,
+  onUndo,
+  onRedo,
   showSource,
   onShowSourceChange,
   onTrigger,
@@ -218,7 +234,8 @@ function WorkflowEditor({
   }, [document]);
 
   const updateDocument = useCallback(
-    (nextDocument: WorkflowDocument) => onSourceChange(serializeWorkflowDocument(nextDocument)),
+    (nextDocument: WorkflowDocument, historyGroup?: string) =>
+      onSourceChange(serializeWorkflowDocument(nextDocument), historyGroup),
     [onSourceChange],
   );
 
@@ -236,12 +253,15 @@ function WorkflowEditor({
   const onNodeDragStop = useCallback<OnNodeDrag<FlowNode>>(
     (_event, movedNode) => {
       if (document === undefined) return;
-      updateDocument({
-        ...document,
-        nodes: document.nodes.map((node) =>
-          node.id === movedNode.id ? { ...node, position: movedNode.position } : node,
-        ),
-      });
+      updateDocument(
+        {
+          ...document,
+          nodes: document.nodes.map((node) =>
+            node.id === movedNode.id ? { ...node, position: movedNode.position } : node,
+          ),
+        },
+        `move:${movedNode.id}`,
+      );
     },
     [document, updateDocument],
   );
@@ -282,16 +302,19 @@ function WorkflowEditor({
   const updateSelectedNode = useCallback(
     (field: string, value: string | boolean) => {
       if (document === undefined || selectedNode === undefined) return;
-      updateDocument({
-        ...document,
-        nodes: document.nodes.map((node) =>
-          node.id === selectedNode.id
-            ? field === "label" || field === "description"
-              ? updateWorkflowNodeText(node, field, String(value))
-              : updateWorkflowNodeDetail(node, field, value)
-            : node,
-        ),
-      });
+      updateDocument(
+        {
+          ...document,
+          nodes: document.nodes.map((node) =>
+            node.id === selectedNode.id
+              ? field === "label" || field === "description"
+                ? updateWorkflowNodeText(node, field, String(value))
+                : updateWorkflowNodeDetail(node, field, value)
+              : node,
+          ),
+        },
+        `node:${selectedNode.id}:${field}`,
+      );
     },
     [document, selectedNode, updateDocument],
   );
@@ -489,6 +512,14 @@ function WorkflowEditor({
             )}
           </ReactFlow>
         )}
+        <div className="history-controls">
+          <button type="button" onClick={onUndo} disabled={!canUndo} title="Undo last change">
+            Undo
+          </button>
+          <button type="button" onClick={onRedo} disabled={!canRedo} title="Redo last change">
+            Redo
+          </button>
+        </div>
       </section>
 
       <aside className="source panel">
@@ -789,7 +820,7 @@ function WorkflowEditor({
               className="source__editor"
               spellCheck={false}
               value={source}
-              onChange={(event) => onSourceChange(event.target.value)}
+              onChange={(event) => onSourceChange(event.target.value, "source")}
             />
             {Result.isFailure(parsed) && (
               <div className="source__error" role="alert">
@@ -1146,9 +1177,91 @@ function SitesPage({ source }: { readonly source: string }) {
   );
 }
 
+const HISTORY_LIMIT = 100;
+const HISTORY_GROUP_INTERVAL_MS = 750;
+
+export type WorkflowHistory = {
+  readonly past: ReadonlyArray<string>;
+  readonly present: string;
+  readonly future: ReadonlyArray<string>;
+  readonly lastGroup: string | undefined;
+  readonly lastChangeAt: number;
+};
+
+export type WorkflowHistoryAction =
+  | {
+      readonly type: "commit";
+      readonly source: string;
+      readonly group: string | undefined;
+      readonly at: number;
+    }
+  | { readonly type: "hydrate"; readonly source: string }
+  | { readonly type: "undo" }
+  | { readonly type: "redo" };
+
+export function workflowHistoryReducer(
+  history: WorkflowHistory,
+  action: WorkflowHistoryAction,
+): WorkflowHistory {
+  switch (action.type) {
+    case "commit": {
+      if (action.source === history.present) return history;
+      const continuesGroup =
+        action.group !== undefined &&
+        action.group === history.lastGroup &&
+        action.at - history.lastChangeAt <= HISTORY_GROUP_INTERVAL_MS;
+      return {
+        past: continuesGroup
+          ? history.past
+          : [...history.past, history.present].slice(-HISTORY_LIMIT),
+        present: action.source,
+        future: [],
+        lastGroup: action.group,
+        lastChangeAt: action.at,
+      };
+    }
+    case "hydrate":
+      return {
+        past: [],
+        present: action.source,
+        future: [],
+        lastGroup: undefined,
+        lastChangeAt: 0,
+      };
+    case "undo": {
+      const previous = history.past.at(-1);
+      if (previous === undefined) return history;
+      return {
+        past: history.past.slice(0, -1),
+        present: previous,
+        future: [history.present, ...history.future],
+        lastGroup: undefined,
+        lastChangeAt: 0,
+      };
+    }
+    case "redo": {
+      const next = history.future[0];
+      if (next === undefined) return history;
+      return {
+        past: [...history.past, history.present].slice(-HISTORY_LIMIT),
+        present: next,
+        future: history.future.slice(1),
+        lastGroup: undefined,
+        lastChangeAt: 0,
+      };
+    }
+  }
+}
+
 /** Render the JSONC-backed workflow builder. */
 export function App() {
-  const [source, setSource] = useState(INITIAL_WORKFLOW_SOURCE);
+  const [history, dispatchHistory] = useReducer(workflowHistoryReducer, {
+    past: [],
+    present: INITIAL_WORKFLOW_SOURCE,
+    future: [],
+    lastGroup: undefined,
+    lastChangeAt: 0,
+  });
   const [showSource, setShowSource] = useState(false);
   const [showAssistant, setShowAssistant] = useState(false);
   const [persistenceState, setPersistenceState] = useState<PersistenceState>("loading");
@@ -1157,6 +1270,13 @@ export function App() {
   const [triggerState, setTriggerState] = useState<"idle" | "starting" | "started" | "error">(
     "idle",
   );
+  const hasLocalChanges = useRef(false);
+  const source = history.present;
+
+  const setSource = useCallback((nextSource: string, group?: string) => {
+    hasLocalChanges.current = true;
+    dispatchHistory({ type: "commit", source: nextSource, group, at: Date.now() });
+  }, []);
 
   const triggerWorkflow = useCallback(
     async (payloadSource: string) => {
@@ -1183,7 +1303,9 @@ export function App() {
     let active = true;
     void Effect.runPromise(Effect.result(loadBrowserWorkflow())).then((result) => {
       if (!active) return;
-      if (Result.isSuccess(result) && result.success !== undefined) setSource(result.success);
+      if (Result.isSuccess(result) && result.success !== undefined && !hasLocalChanges.current) {
+        dispatchHistory({ type: "hydrate", source: result.success });
+      }
       setPersistenceState(Result.isSuccess(result) ? "saved" : "error");
       setIsHydrated(true);
     });
@@ -1207,9 +1329,9 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <span className="brand__mark">CF</span>
-          <strong>Workflow Builder</strong>
-          <span className="badge">Prototype</span>
+          <span className="brand__mark">C</span>
+          <strong>Cascade</strong>
+          <span className="badge">Workflow Builder</span>
           <nav className="topnav" aria-label="Primary">
             <button
               className={`has-tooltip${page === "builder" ? " is-active" : ""}`}
@@ -1293,7 +1415,11 @@ export function App() {
         <ReactFlowProvider>
           <WorkflowEditor
             source={source}
+            canUndo={history.past.length > 0}
+            canRedo={history.future.length > 0}
             onSourceChange={setSource}
+            onUndo={() => dispatchHistory({ type: "undo" })}
+            onRedo={() => dispatchHistory({ type: "redo" })}
             showSource={showSource}
             onShowSourceChange={setShowSource}
             onTrigger={triggerWorkflow}
