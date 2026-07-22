@@ -472,6 +472,57 @@ describe("WorkflowRunner", () => {
     });
   });
 
+  it("reads a decider decision from an OpenAI text completion envelope", async () => {
+    const decisionDocument: WorkflowDocument = {
+      schemaVersion: 1,
+      name: "Text completion decision",
+      nodes: [
+        {
+          id: "decide",
+          type: "decider",
+          position: { x: 0, y: 0 },
+          data: { label: "Choose", description: "", model: "@cf/test/model", prompt: "Choose." },
+        },
+        {
+          id: "allowed",
+          type: "output",
+          position: { x: 100, y: 0 },
+          data: { label: "Allowed", description: "", output: { type: "text", format: "markdown" } },
+        },
+      ],
+      edges: [{ id: "choice", source: "decide", target: "allowed" }],
+    };
+    const aiRun = vi
+      .fn()
+      .mockResolvedValue({
+        choices: [{ finish_reason: "stop", text: '{"nextInstanceId":"allowed"}' }],
+      });
+    const env = { AI: { run: aiRun } } as unknown as Env;
+    const step = {
+      do: async (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
+    } as unknown as WorkflowStep;
+
+    await expect(
+      new WorkflowRunner({} as ExecutionContext, env).run(
+        {
+          payload: {
+            browserSessionId: "browser-id",
+            source: JSON.stringify(decisionDocument),
+            payload: null,
+          },
+          timestamp: new Date(),
+          instanceId: "instance-id",
+          workflowName: "workflow-runner",
+        },
+        step,
+      ),
+    ).resolves.toMatchObject({ outputs: { allowed: expect.anything() } });
+    expect(aiRun).toHaveBeenCalledWith(
+      "@cf/test/model",
+      expect.objectContaining({ max_tokens: 1_024, reasoning_effort: "low" }),
+    );
+  });
+
   it("fails when a decider returns an instance ID that is not an outgoing choice", async () => {
     const invalidDocument: WorkflowDocument = {
       schemaVersion: 1,

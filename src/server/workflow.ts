@@ -92,6 +92,26 @@ function aiMessageContent(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? String(value);
 }
 
+function aiResponseContent(response: unknown): unknown {
+  if (response === null || typeof response !== "object" || Array.isArray(response)) return response;
+  if ("response" in response) return (response as { response: unknown }).response;
+  if (!("choices" in response) || !Array.isArray((response as { choices: unknown }).choices))
+    return response;
+
+  const choice = (response as { choices: unknown[] }).choices[0];
+  if (choice === null || typeof choice !== "object" || Array.isArray(choice)) return response;
+  if ("text" in choice && typeof (choice as { text: unknown }).text === "string")
+    return (choice as { text: string }).text;
+  if ("message" in choice) {
+    const message = (choice as { message: unknown }).message;
+    if (message !== null && typeof message === "object" && !Array.isArray(message)) {
+      const content = (message as { content?: unknown }).content;
+      if (typeof content === "string") return content;
+    }
+  }
+  return response;
+}
+
 function apiEndpoint(base: URL, path: string): URL {
   const url = new URL(base.toString());
   url.pathname = `${url.pathname.replace(/\/$/, "")}/${path.replace(/^\//, "")}`;
@@ -331,14 +351,23 @@ ${JSON.stringify(choices, null, 2)}
 Your entire response must be a single valid JSON object using exactly this shape: {"nextInstanceId":"<instanceId>"}. The value must be one of the instanceId values listed in Possible outputs. Emit only the raw JSON object: no Markdown, no code fences, no commentary, and no text before or after the JSON.`;
   emitLog({ type: "message", message: `Invoking ${node.data.model} for a decision` });
   emitLog({ type: "ai-chat", role: "user", content: prompt });
-  const response = (await env.AI.run(node.data.model, { prompt })) as unknown;
-  const body =
-    response !== null &&
-    typeof response === "object" &&
-    !Array.isArray(response) &&
-    "response" in response
-      ? (response as { response: unknown }).response
-      : response;
+  const response = (await env.AI.run(node.data.model, {
+    prompt,
+    max_tokens: 1_024,
+    reasoning_effort: "low",
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        type: "object",
+        properties: {
+          nextInstanceId: { type: "string", enum: choices.map(({ instanceId }) => instanceId) },
+        },
+        required: ["nextInstanceId"],
+        additionalProperties: false,
+      },
+    },
+  })) as unknown;
+  const body = aiResponseContent(response);
   emitLog({ type: "ai-chat", role: "assistant", content: aiMessageContent(body) });
 
   let decision: unknown;
