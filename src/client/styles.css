@@ -1,9 +1,10 @@
+@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap");
 @import "@xyflow/react/dist/style.css";
 
 :root {
   color: #111111;
   background: #f4f4f0;
-  font-family: "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Figtree", "Helvetica Neue", Arial, sans-serif;
   font-synthesis: none;
   text-rendering: geometricPrecision;
 }
@@ -21,6 +22,7 @@ body {
 
 button,
 input,
+select,
 textarea {
   color: inherit;
   font: inherit;
@@ -194,6 +196,7 @@ button {
 }
 
 .setting-row input,
+.setting-row select,
 .setting-row textarea {
   width: 100%;
   resize: vertical;
@@ -209,6 +212,7 @@ button {
 }
 
 .setting-row input:focus,
+.setting-row select:focus,
 .setting-row textarea:focus {
   border-color: #111111;
   box-shadow: 2px 2px 0 #111111;
@@ -270,21 +274,14 @@ button {
   min-width: 0;
   flex: 1;
 }
-.setting-row strong,
-.setting-row small {
+.setting-row strong {
   display: block;
 }
 .setting-row strong {
-  margin-bottom: 4px;
   font-size: 12px;
 }
-.setting-row small {
-  color: #777777;
-  font-size: 10px;
-  font-style: italic;
-  line-height: 1.35;
-}
 .setting-row > input:not([type="checkbox"]),
+.setting-row > select,
 .setting-row > textarea {
   width: 52%;
   flex: 0 0 52%;

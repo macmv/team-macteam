@@ -40,6 +40,12 @@ const PALETTE: ReadonlyArray<{
 
 const NODE_TYPES = { input: StepNode, connector: StepNode, output: StepNode } as const;
 
+const AI_MODELS = [
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/meta/llama-3.1-8b-instruct-fast",
+  "@cf/mistralai/mistral-small-3.1-24b-instruct",
+] as const;
+
 function isWorkflowNodeType(value: string): value is WorkflowNode["type"] {
   return PALETTE.some(({ type }) => type === value);
 }
@@ -66,6 +72,22 @@ function updateWorkflowNodeDetail(
 ): WorkflowNode {
   switch (node.type) {
     case "input":
+      if (field === "inputType") {
+        const input =
+          value === "jira"
+            ? {
+                type: "jira" as const,
+                url: new URL("https://jira.example.com"),
+                jql: "project = TEAM",
+              }
+            : {
+                type: "workers-observability" as const,
+                url: new URL("https://api.cloudflare.com/client/v4"),
+                accountId: "account-id",
+                query: "events | limit 100",
+              };
+        return { ...node, data: { ...node.data, input } };
+      }
       if (node.data.input.type === "jira") {
         if (field === "jql")
           return {
@@ -90,6 +112,21 @@ function updateWorkflowNodeDetail(
       if (field === "prompt") return { ...node, data: { ...node.data, prompt: String(value) } };
       return node;
     case "output":
+      if (field === "outputType") {
+        const output =
+          value === "csv"
+            ? { type: "csv" as const, delimiter: ",", includeHeaders: true }
+            : value === "emails"
+              ? {
+                  type: "emails" as const,
+                  recipients: ["team@example.com"],
+                  subject: "Workflow output",
+                }
+              : value === "site"
+                ? { type: "site" as const, projectName: "workflow-site", bindings: [] }
+                : { type: "text" as const, format: "markdown" as const };
+        return { ...node, data: { ...node.data, output } };
+      }
       if (node.data.output.type === "csv") {
         if (field === "delimiter")
           return {
@@ -303,21 +340,32 @@ function WorkflowEditor({
               <h2>{selectedNode.data.label}</h2>
               <small>{selectedNode.id}</small>
             </div>
-            <SettingField label="Name" description="The title shown on the canvas">
+            <SettingField label="Name">
               <input
                 value={selectedNode.data.label}
                 onChange={(event) => updateSelectedNode("label", event.target.value)}
               />
             </SettingField>
-            <SettingField label="Description" description="A short explanation of this step">
+            <SettingField label="Description">
               <textarea
                 rows={3}
                 value={selectedNode.data.description}
                 onChange={(event) => updateSelectedNode("description", event.target.value)}
               />
             </SettingField>
+            {selectedNode.type === "input" && (
+              <SettingField label="Input type">
+                <select
+                  value={selectedNode.data.input.type}
+                  onChange={(event) => updateSelectedNode("inputType", event.target.value)}
+                >
+                  <option value="jira">Jira</option>
+                  <option value="workers-observability">Workers Observability</option>
+                </select>
+              </SettingField>
+            )}
             {selectedNode.type === "input" && selectedNode.data.input.type === "jira" && (
-              <SettingField label="JQL" description="Issues to import from Jira">
+              <SettingField label="JQL">
                 <textarea
                   rows={4}
                   value={selectedNode.data.input.jql}
@@ -328,13 +376,13 @@ function WorkflowEditor({
             {selectedNode.type === "input" &&
               selectedNode.data.input.type === "workers-observability" && (
                 <>
-                  <SettingField label="Account ID" description="Cloudflare account to query">
+                  <SettingField label="Account ID">
                     <input
                       value={selectedNode.data.input.accountId}
                       onChange={(event) => updateSelectedNode("accountId", event.target.value)}
                     />
                   </SettingField>
-                  <SettingField label="Query" description="Workers Observability query">
+                  <SettingField label="Query">
                     <textarea
                       rows={5}
                       value={selectedNode.data.input.query}
@@ -345,13 +393,22 @@ function WorkflowEditor({
               )}
             {selectedNode.type === "connector" && (
               <>
-                <SettingField label="Model" description="Workers AI model identifier">
-                  <input
+                <SettingField label="Model">
+                  <select
                     value={selectedNode.data.model}
                     onChange={(event) => updateSelectedNode("model", event.target.value)}
-                  />
+                  >
+                    {!AI_MODELS.includes(selectedNode.data.model as (typeof AI_MODELS)[number]) && (
+                      <option value={selectedNode.data.model}>{selectedNode.data.model}</option>
+                    )}
+                    {AI_MODELS.map((model) => (
+                      <option key={model} value={model}>
+                        {model.replace("@cf/", "")}
+                      </option>
+                    ))}
+                  </select>
                 </SettingField>
-                <SettingField label="Prompt" description="Instructions sent to the model">
+                <SettingField label="Prompt">
                   <textarea
                     rows={7}
                     value={selectedNode.data.prompt}
@@ -360,9 +417,22 @@ function WorkflowEditor({
                 </SettingField>
               </>
             )}
+            {selectedNode.type === "output" && (
+              <SettingField label="Output type">
+                <select
+                  value={selectedNode.data.output.type}
+                  onChange={(event) => updateSelectedNode("outputType", event.target.value)}
+                >
+                  <option value="text">Markdown text</option>
+                  <option value="csv">CSV</option>
+                  <option value="emails">Email</option>
+                  <option value="site">Generated site</option>
+                </select>
+              </SettingField>
+            )}
             {selectedNode.type === "output" && selectedNode.data.output.type === "csv" && (
               <>
-                <SettingField label="Delimiter" description="Character separating CSV values">
+                <SettingField label="Delimiter">
                   <input
                     value={selectedNode.data.output.delimiter}
                     onChange={(event) => updateSelectedNode("delimiter", event.target.value)}
@@ -371,7 +441,6 @@ function WorkflowEditor({
                 <label className="setting-row setting-row--checkbox">
                   <span>
                     <strong>Include headers</strong>
-                    <small>Add column names as the first row</small>
                   </span>
                   <input
                     type="checkbox"
@@ -383,14 +452,14 @@ function WorkflowEditor({
             )}
             {selectedNode.type === "output" && selectedNode.data.output.type === "emails" && (
               <>
-                <SettingField label="Recipients" description="Comma-separated email addresses">
+                <SettingField label="Recipients">
                   <textarea
                     rows={3}
                     value={selectedNode.data.output.recipients.join(", ")}
                     onChange={(event) => updateSelectedNode("recipients", event.target.value)}
                   />
                 </SettingField>
-                <SettingField label="Subject" description="Email subject line">
+                <SettingField label="Subject">
                   <input
                     value={selectedNode.data.output.subject}
                     onChange={(event) => updateSelectedNode("subject", event.target.value)}
@@ -399,7 +468,7 @@ function WorkflowEditor({
               </>
             )}
             {selectedNode.type === "output" && selectedNode.data.output.type === "site" && (
-              <SettingField label="Project name" description="Name of the generated site">
+              <SettingField label="Project name">
                 <input
                   value={selectedNode.data.output.projectName}
                   onChange={(event) => updateSelectedNode("projectName", event.target.value)}
@@ -447,18 +516,15 @@ function WorkflowEditor({
 
 function SettingField({
   label,
-  description,
   children,
 }: {
   readonly label: string;
-  readonly description: string;
   readonly children: React.ReactNode;
 }) {
   return (
     <label className="setting-row">
       <span>
         <strong>{label}</strong>
-        <small>{description}</small>
       </span>
       {children}
     </label>
