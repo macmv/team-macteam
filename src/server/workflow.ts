@@ -8,6 +8,7 @@ import {
 import type {
   ConnectorNode,
   CsvOutput,
+  DeciderNode,
   EmailsOutput,
   InputNode,
   JiraInput,
@@ -154,6 +155,70 @@ async function runConnector(
     prompt: `${node.data.prompt}\n\nBindings:\n${JSON.stringify(bindings, null, 2)}`,
   })) as Record<string, unknown>;
   return (typeof response.response === "string" ? response.response : response) as JsonValue;
+}
+
+function availableIncomingResults(
+  nodeId: string,
+  document: WorkflowDocument,
+  results: NodeResults,
+): Record<string, JsonValue> {
+  return Object.fromEntries(
+    document.edges
+      .filter(({ source, target }) => target === nodeId && results[source] !== undefined)
+      .map(({ source }) => [source, results[source]!]),
+  );
+}
+
+async function runDecider(
+  node: DeciderNode,
+  document: WorkflowDocument,
+  results: NodeResults,
+  env: Env,
+): Promise<string> {
+  const choices = document.edges
+    .filter(({ source }) => source === node.id)
+    .map(({ target }) => document.nodes.find(({ id }) => id === target)!)
+    .map(({ id, type, data }) => ({ instanceId: id, type, label: data.label }));
+  if (choices.length === 0) throw new Error(`Decider has no possible outputs: ${node.id}`);
+
+  const prompt = `${node.data.prompt}
+
+Inputs:
+${JSON.stringify(availableIncomingResults(node.id, document, results), null, 2)}
+
+Possible outputs:
+${JSON.stringify(choices, null, 2)}
+
+Respond with JSON only, using exactly this shape: {"nextInstanceId":"<instanceId>"}. The value must be one of the instanceId values listed in Possible outputs.`;
+  const response = (await env.AI.run(node.data.model, { prompt })) as unknown;
+  const body =
+    response !== null &&
+    typeof response === "object" &&
+    !Array.isArray(response) &&
+    "response" in response
+      ? (response as { response: unknown }).response
+      : response;
+
+  let decision: unknown;
+  try {
+    decision = typeof body === "string" ? JSON.parse(body) : body;
+  } catch {
+    throw new Error(`Decider ${node.id} did not return valid JSON`);
+  }
+  const nextInstanceId =
+    decision !== null &&
+    typeof decision === "object" &&
+    !Array.isArray(decision) &&
+    "nextInstanceId" in decision
+      ? (decision as { nextInstanceId: unknown }).nextInstanceId
+      : undefined;
+  if (
+    typeof nextInstanceId !== "string" ||
+    !choices.some(({ instanceId }) => instanceId === nextInstanceId)
+  ) {
+    throw new Error(`Decider ${node.id} returned an invalid next instance ID`);
+  }
+  return nextInstanceId;
 }
 
 function incomingValue(
@@ -314,6 +379,10 @@ function dependencies(document: WorkflowDocument, node: WorkflowNode): string[] 
   return [...new Set(ids)];
 }
 
+function outgoingNodeIds(document: WorkflowDocument, nodeId: string): string[] {
+  return document.edges.filter(({ source }) => source === nodeId).map(({ target }) => target);
+}
+
 function orderedNodes(document: WorkflowDocument): WorkflowNode[] {
   const byId = new Map(document.nodes.map((node) => [node.id, node]));
   const remaining = new Set(byId.keys());
@@ -340,11 +409,13 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
 
     const document = parsed.success;
     const results: NodeResults = {};
-    for (const node of orderedNodes(document)) {
+    let invocation = 0;
+    const executeNode = async (node: WorkflowNode): Promise<JsonValue> => {
+      const invocationId = invocation++;
       // Keeping the durable step boundary to a string avoids RPC's recursive
       // serialization type limit while preserving arbitrary JSON node results.
       const resultJson = await step.do(
-        `run ${node.type} ${node.id}`,
+        `run ${invocationId} ${node.type} ${node.id}`,
         REMOTE_STEP,
         async (): Promise<string> => {
           let result: JsonValue = null;
@@ -355,6 +426,9 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
             case "connector":
               result = await runConnector(node, document, results, this.env);
               break;
+            case "decider":
+              result = { nextInstanceId: await runDecider(node, document, results, this.env) };
+              break;
             case "output":
               result = await runOutput(node, document, results, this.env);
               break;
@@ -362,7 +436,30 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
           return JSON.stringify(result);
         },
       );
-      results[node.id] = JSON.parse(resultJson) as JsonValue;
+      return JSON.parse(resultJson) as JsonValue;
+    };
+
+    if (document.nodes.some(({ type }) => type === "decider")) {
+      const nodesById = new Map(document.nodes.map((node) => [node.id, node]));
+      const targets = new Set(document.edges.map(({ target }) => target));
+      const pending = document.nodes.filter(({ id }) => !targets.has(id)).map(({ id }) => id);
+      if (pending.length === 0) throw new Error("Workflow with a decider must have an entry node");
+
+      while (pending.length > 0) {
+        const nodeId = pending.shift()!;
+        const node = nodesById.get(nodeId)!;
+        const result = await executeNode(node);
+        results[node.id] = result;
+        if (node.type === "decider") {
+          pending.push((result as { nextInstanceId: string }).nextInstanceId);
+        } else {
+          pending.push(...outgoingNodeIds(document, node.id));
+        }
+      }
+    } else {
+      for (const node of orderedNodes(document)) {
+        results[node.id] = await executeNode(node);
+      }
     }
 
     return {

@@ -105,6 +105,17 @@ export function makeWorkflowNode(
           bindings: [],
         },
       };
+    case "decider":
+      return {
+        id,
+        type,
+        position,
+        data: {
+          label: "AI decider",
+          model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          prompt: "Choose the best next step from the available outputs.",
+        },
+      };
     case "output":
       return {
         id,
@@ -141,13 +152,12 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
     },
     {
       "id": "connector-decide",
-      "type": "connector",
+      "type": "decider",
       "position": { "x": 360, "y": 180 },
       "data": {
         "label": "Decide what to do next",
-        "model": "decision",
-        "prompt": "Decide whether to send an email or investigate the issue using logs.",
-        "bindings": []
+        "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "prompt": "Decide whether to send an email or investigate the issue using logs."
       }
     },
     {

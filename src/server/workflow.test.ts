@@ -202,4 +202,122 @@ describe("WorkflowRunner", () => {
       expect.objectContaining({ method: "POST", body: expect.any(FormData) }),
     );
   });
+
+  it("uses a decider to revisit a cycle and select one of its outgoing instances", async () => {
+    const cyclicDocument: WorkflowDocument = {
+      schemaVersion: 1,
+      name: "Decider cycle",
+      nodes: [
+        document.nodes[0]!,
+        {
+          id: "decide",
+          type: "decider",
+          position: { x: 100, y: 0 },
+          data: { label: "Choose", model: "@cf/test/model", prompt: "Choose a route." },
+        },
+        {
+          id: "loop",
+          type: "output",
+          position: { x: 200, y: 0 },
+          data: {
+            label: "Investigate",
+            description: "",
+            output: { type: "text", format: "markdown" },
+          },
+        },
+        {
+          id: "done",
+          type: "output",
+          position: { x: 200, y: 100 },
+          data: { label: "Finish", description: "", output: { type: "text", format: "markdown" } },
+        },
+      ],
+      edges: [
+        { id: "jira-decide", source: "jira", target: "decide" },
+        { id: "decide-loop", source: "decide", target: "loop" },
+        { id: "loop-decide", source: "loop", target: "decide" },
+        { id: "decide-done", source: "decide", target: "done" },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ issues: [{ key: "TEAM-1" }] }));
+    const aiRun = vi
+      .fn()
+      .mockResolvedValueOnce({ response: JSON.stringify({ nextInstanceId: "loop" }) })
+      .mockResolvedValueOnce({ response: JSON.stringify({ nextInstanceId: "done" }) });
+    const env = { AI: { run: aiRun } } as unknown as Env;
+    const stepDo = vi.fn(async (_name: string, _config: unknown, callback: () => Promise<string>) =>
+      callback(),
+    );
+    const runner = new WorkflowRunner({} as ExecutionContext, env);
+
+    const result = await runner.run(
+      {
+        payload: { browserSessionId: "browser-id", source: JSON.stringify(cyclicDocument) },
+        timestamp: new Date(),
+        instanceId: "instance-id",
+        workflowName: "workflow-runner",
+      },
+      { do: stepDo } as unknown as WorkflowStep,
+    );
+
+    expect(result).toMatchObject({
+      outputs: { loop: expect.any(String), done: expect.any(String) },
+    });
+    expect(stepDo.mock.calls.map(([name]) => name)).toEqual([
+      "run 0 input jira",
+      "run 1 decider decide",
+      "run 2 output loop",
+      "run 3 decider decide",
+      "run 4 output done",
+    ]);
+    expect(aiRun).toHaveBeenCalledWith(
+      "@cf/test/model",
+      expect.objectContaining({
+        prompt: expect.stringMatching(
+          /Possible outputs:[\s\S]*"instanceId": "loop"[\s\S]*"instanceId": "done"/,
+        ),
+      }),
+    );
+  });
+
+  it("fails when a decider returns an instance ID that is not an outgoing choice", async () => {
+    const invalidDocument: WorkflowDocument = {
+      schemaVersion: 1,
+      name: "Invalid decision",
+      nodes: [
+        {
+          id: "decide",
+          type: "decider",
+          position: { x: 0, y: 0 },
+          data: { label: "Choose", model: "@cf/test/model", prompt: "Choose." },
+        },
+        {
+          id: "allowed",
+          type: "output",
+          position: { x: 100, y: 0 },
+          data: { label: "Allowed", description: "", output: { type: "text", format: "markdown" } },
+        },
+      ],
+      edges: [{ id: "choice", source: "decide", target: "allowed" }],
+    };
+    const env = {
+      AI: { run: vi.fn().mockResolvedValue({ response: '{"nextInstanceId":"missing"}' }) },
+    } as unknown as Env;
+    const step = {
+      do: async (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
+    } as unknown as WorkflowStep;
+    const runner = new WorkflowRunner({} as ExecutionContext, env);
+
+    await expect(
+      runner.run(
+        {
+          payload: { browserSessionId: "browser-id", source: JSON.stringify(invalidDocument) },
+          timestamp: new Date(),
+          instanceId: "instance-id",
+          workflowName: "workflow-runner",
+        },
+        step,
+      ),
+    ).rejects.toThrow("Decider decide returned an invalid next instance ID");
+  });
 });

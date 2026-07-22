@@ -38,6 +38,7 @@ const PALETTE: ReadonlyArray<{
   { type: "trigger", label: "Trigger", mark: "!", description: "Start the workflow manually" },
   { type: "input", label: "Input", mark: "↳", description: "Import source data" },
   { type: "connector", label: "AI connector", mark: "◇" },
+  { type: "decider", label: "AI decider", mark: "?", description: "Choose the next step" },
   { type: "output", label: "Output", mark: "↗", description: "Publish the result" },
 ];
 
@@ -45,6 +46,7 @@ const NODE_TYPES = {
   trigger: StepNode,
   input: StepNode,
   connector: StepNode,
+  decider: StepNode,
   output: StepNode,
 } as const;
 
@@ -69,6 +71,8 @@ function updateWorkflowNodeText(
     case "input":
       return { ...node, data: { ...node.data, [field]: value } };
     case "connector":
+      return { ...node, data: { ...node.data, label: value } };
+    case "decider":
       return { ...node, data: { ...node.data, label: value } };
     case "output":
       return { ...node, data: { ...node.data, [field]: value } };
@@ -144,6 +148,10 @@ function updateWorkflowNodeDetail(
       }
       return node;
     case "connector":
+      if (field === "model") return { ...node, data: { ...node.data, model: String(value) } };
+      if (field === "prompt") return { ...node, data: { ...node.data, prompt: String(value) } };
+      return node;
+    case "decider":
       if (field === "model") return { ...node, data: { ...node.data, model: String(value) } };
       if (field === "prompt") return { ...node, data: { ...node.data, prompt: String(value) } };
       return node;
@@ -450,7 +458,7 @@ function WorkflowEditor({
                 onChange={(event) => updateSelectedNode("label", event.target.value)}
               />
             </SettingField>
-            {selectedNode.type !== "connector" && (
+            {selectedNode.type !== "connector" && selectedNode.type !== "decider" && (
               <SettingField label="Description">
                 <textarea
                   rows={3}
@@ -550,7 +558,7 @@ function WorkflowEditor({
                   </SettingField>
                 </>
               )}
-            {selectedNode.type === "connector" && (
+            {(selectedNode.type === "connector" || selectedNode.type === "decider") && (
               <>
                 <SettingField label="Model">
                   <SettingDropdown

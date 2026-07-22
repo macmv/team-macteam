@@ -176,6 +176,20 @@ export const ConnectorNode = Schema.Struct({
 /** An AI transformation node. */
 export type ConnectorNode = typeof ConnectorNode.Type;
 
+/** An AI control-flow node that chooses exactly one outgoing node to run next. */
+export const DeciderNode = Schema.Struct({
+  id: Schema.NonEmptyString,
+  type: Schema.tag("decider"),
+  position: NodePosition,
+  data: Schema.Struct({
+    label: Schema.NonEmptyString,
+    model: Schema.NonEmptyString,
+    prompt: Schema.NonEmptyString,
+  }),
+});
+/** An AI control-flow node that chooses exactly one outgoing node to run next. */
+export type DeciderNode = typeof DeciderNode.Type;
+
 /** A workflow output node. */
 export const OutputNode = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -191,9 +205,13 @@ export const OutputNode = Schema.Struct({
 export type OutputNode = typeof OutputNode.Type;
 
 /** Any node accepted by the workflow document. */
-export const WorkflowNode = Schema.Union([TriggerNode, InputNode, ConnectorNode, OutputNode]).pipe(
-  Schema.toTaggedUnion("type"),
-);
+export const WorkflowNode = Schema.Union([
+  TriggerNode,
+  InputNode,
+  ConnectorNode,
+  DeciderNode,
+  OutputNode,
+]).pipe(Schema.toTaggedUnion("type"));
 /** Any node accepted by the workflow document. */
 export type WorkflowNode = typeof WorkflowNode.Type;
 
