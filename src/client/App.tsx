@@ -403,7 +403,7 @@ function WorkflowEditor({
   useEffect(() => {
     if (selectedNodeId === undefined) return;
     const deleteOnKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Delete") return;
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
       const target = event.target;
       if (
         target instanceof HTMLElement &&
@@ -416,6 +416,27 @@ function WorkflowEditor({
     globalThis.document.addEventListener("keydown", deleteOnKeyDown);
     return () => globalThis.document.removeEventListener("keydown", deleteOnKeyDown);
   }, [deleteSelectedNode, selectedNodeId]);
+
+  useEffect(() => {
+    const historyOnKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      const isUndo = key === "z" && !event.shiftKey;
+      const isRedo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey);
+      if (!isUndo && !isRedo) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.matches("input, textarea, select"))
+      )
+        return;
+      event.preventDefault();
+      if (isUndo && canUndo) onUndo();
+      if (isRedo && canRedo) onRedo();
+    };
+    globalThis.document.addEventListener("keydown", historyOnKeyDown);
+    return () => globalThis.document.removeEventListener("keydown", historyOnKeyDown);
+  }, [canRedo, canUndo, onRedo, onUndo]);
 
   const toggleIncomingConnection = useCallback(
     (upstreamNodeId: string) => {
