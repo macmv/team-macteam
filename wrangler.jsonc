@@ -14,8 +14,9 @@
     "not_found_handling": "single-page-application",
   },
   "observability": { "enabled": true },
+  "vars": { "EMAIL_FROM": "team-macteam@byron.land" },
   "ai": { "binding": "AI" },
-  "send_email": [{ "name": "SEND_EMAIL" }],
+  "send_email": [{ "name": "SEND_EMAIL", "allowed_sender_addresses": ["team-macteam@byron.land"] }],
   "workflows": [
     { "name": "workflow-runner", "binding": "WORKFLOW", "class_name": "WorkflowRunner" },
   ],
