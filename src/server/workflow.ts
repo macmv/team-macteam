@@ -1,4 +1,20 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { Result } from "effect";
+import {
+  parseWorkflowDocument,
+  type WorkflowDocument,
+  type WorkflowNode,
+} from "../shared/workflow-document.ts";
+import type {
+  ConnectorNode,
+  CsvOutput,
+  EmailsOutput,
+  InputNode,
+  JiraInput,
+  OutputNode,
+  SiteOutput,
+  WorkersObservabilityInput,
+} from "../shared/workflow-schema.ts";
 import type { Env } from "./worker.ts";
 
 export type JsonValue =
@@ -9,17 +25,342 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-export type WorkflowRequest = { readonly browserSessionId: string; readonly payload: JsonValue };
+/** The persisted source is passed by value so a run cannot change underneath an instance. */
+export type WorkflowRequest = { readonly browserSessionId: string; readonly source: string };
 
-/** Execute a POSTed payload as a durable Cloudflare Workflow. */
+type NodeResults = Record<string, JsonValue>;
+
+const REMOTE_STEP = {
+  retries: { limit: 3, delay: "2 seconds", backoff: "exponential" },
+  timeout: "2 minutes",
+} as const;
+
+function requireEnv(value: string | undefined, name: string): string {
+  if (value === undefined || value.length === 0) throw new Error(`${name} is not configured`);
+  return value;
+}
+
+async function responseJson(response: Response, action: string): Promise<JsonValue> {
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 1_000);
+    throw new Error(`${action} failed with HTTP ${response.status}: ${detail}`);
+  }
+  return (await response.json()) as JsonValue;
+}
+
+function apiEndpoint(base: URL, path: string): URL {
+  const url = new URL(base.toString());
+  url.pathname = `${url.pathname.replace(/\/$/, "")}/${path.replace(/^\//, "")}`;
+  url.search = "";
+  url.hash = "";
+  return url;
+}
+
+async function readJira(input: JiraInput): Promise<JsonValue> {
+  const url = apiEndpoint(input.url, "rest/api/3/search/jql");
+  url.searchParams.set("jql", input.jql);
+  url.searchParams.set("maxResults", "100");
+  url.searchParams.set("fields", "*all");
+
+  return responseJson(await fetch(url, { headers: { Accept: "application/json" } }), "Jira query");
+}
+
+async function readWorkersObservability(
+  input: WorkersObservabilityInput,
+  env: Env,
+): Promise<JsonValue> {
+  const url = apiEndpoint(
+    input.url,
+    `accounts/${encodeURIComponent(input.accountId)}/workers/observability/telemetry/query`,
+  );
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${requireEnv(env.CLOUDFLARE_API_TOKEN, "CLOUDFLARE_API_TOKEN")}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ query: input.query }),
+  });
+  return responseJson(response, "Workers Observability query");
+}
+
+function tokenizeSelector(selector: string): Array<string | number> {
+  if (selector === "" || selector === "$") return [];
+  if (!selector.startsWith("$")) throw new Error(`Selector must start with $: ${selector}`);
+
+  const tokens: Array<string | number> = [];
+  const expression = selector.slice(1);
+  const pattern =
+    /\.([A-Za-z_$][\w$-]*)|\[(\d+)\]|\["((?:[^"\\]|\\.)*)"\]|\['((?:[^'\\]|\\.)*)'\]/gy;
+  let offset = 0;
+  while (offset < expression.length) {
+    pattern.lastIndex = offset;
+    const match = pattern.exec(expression);
+    if (match === null) throw new Error(`Unsupported selector syntax: ${selector}`);
+    if (match[1] !== undefined) tokens.push(match[1]);
+    else if (match[2] !== undefined) tokens.push(Number(match[2]));
+    else
+      tokens.push(JSON.parse(`"${(match[3] ?? match[4] ?? "").replace(/"/g, '\\"')}"`) as string);
+    offset = pattern.lastIndex;
+  }
+  return tokens;
+}
+
+function selectValue(value: JsonValue, selector: string): JsonValue {
+  let selected: JsonValue | undefined = value;
+  for (const token of tokenizeSelector(selector)) {
+    if (typeof token === "number") {
+      selected = Array.isArray(selected) ? selected[token] : undefined;
+    } else {
+      selected =
+        selected !== null && !Array.isArray(selected) && typeof selected === "object"
+          ? selected[token]
+          : undefined;
+    }
+    if (selected === undefined) throw new Error(`Selector did not match a value: ${selector}`);
+  }
+  return selected;
+}
+
+function sourceResult(results: NodeResults, sourceNodeId: string): JsonValue {
+  const result = results[sourceNodeId];
+  if (result === undefined)
+    throw new Error(`Source node has not produced a result: ${sourceNodeId}`);
+  return result;
+}
+
+async function runConnector(
+  node: ConnectorNode,
+  results: NodeResults,
+  env: Env,
+): Promise<JsonValue> {
+  const bindings = Object.fromEntries(
+    node.data.bindings.map(({ name, sourceNodeId, selector }) => [
+      name,
+      selectValue(sourceResult(results, sourceNodeId), selector),
+    ]),
+  );
+  const response = (await env.AI.run(node.data.model, {
+    prompt: `${node.data.prompt}\n\nBindings:\n${JSON.stringify(bindings, null, 2)}`,
+  })) as Record<string, unknown>;
+  return (typeof response.response === "string" ? response.response : response) as JsonValue;
+}
+
+function incomingValue(
+  document: WorkflowDocument,
+  node: OutputNode,
+  results: NodeResults,
+): JsonValue {
+  const sourceIds = document.edges
+    .filter(({ target }) => target === node.id)
+    .map(({ source }) => source);
+  if (sourceIds.length === 0) throw new Error(`Output node has no incoming edge: ${node.id}`);
+  if (sourceIds.length === 1) return sourceResult(results, sourceIds[0]!);
+  return Object.fromEntries(sourceIds.map((source) => [source, sourceResult(results, source)]));
+}
+
+function textValue(value: JsonValue): string {
+  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
+
+function csvCell(value: JsonValue, delimiter: string): string {
+  const raw =
+    value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  return raw.includes(delimiter) || /["\r\n]/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw;
+}
+
+function createCsv(value: JsonValue, output: CsvOutput): string {
+  const items = Array.isArray(value) ? value : [value];
+  const records = items.map((item) =>
+    item !== null && !Array.isArray(item) && typeof item === "object" ? item : { value: item },
+  );
+  const headers = [...new Set(records.flatMap((record) => Object.keys(record)))];
+  const rows = records.map((record) =>
+    headers
+      .map((header) => csvCell(record[header] ?? null, output.delimiter))
+      .join(output.delimiter),
+  );
+  if (output.includeHeaders)
+    rows.unshift(headers.map((header) => csvCell(header, output.delimiter)).join(output.delimiter));
+  return rows.join("\n");
+}
+
+async function sendEmails(value: JsonValue, output: EmailsOutput, env: Env): Promise<JsonValue> {
+  if (output.recipients.length === 0)
+    throw new Error("Email output requires at least one recipient");
+  const result = await env.SEND_EMAIL.send({
+    from: requireEnv(env.EMAIL_FROM, "EMAIL_FROM"),
+    to: [...output.recipients],
+    subject: output.subject,
+    text: textValue(value),
+  });
+  return {
+    delivered: true,
+    messageId: result.messageId ?? null,
+    recipients: [...output.recipients],
+  };
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[character]!;
+  });
+}
+
+async function sha256(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+type CloudflareEnvelope = { success?: boolean; result?: JsonValue; errors?: JsonValue };
+
+async function cloudflareApi(
+  env: Env,
+  path: string,
+  init?: RequestInit,
+  allowNotFound = false,
+): Promise<CloudflareEnvelope | undefined> {
+  const response = await fetch(`https://api.cloudflare.com/client/v4/${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${requireEnv(env.CLOUDFLARE_API_TOKEN, "CLOUDFLARE_API_TOKEN")}`,
+      ...init?.headers,
+    },
+  });
+  if (allowNotFound && response.status === 404) return undefined;
+  return (await responseJson(response, "Cloudflare API request")) as CloudflareEnvelope;
+}
+
+async function deploySite(output: SiteOutput, results: NodeResults, env: Env): Promise<JsonValue> {
+  const accountId = requireEnv(env.CLOUDFLARE_ACCOUNT_ID, "CLOUDFLARE_ACCOUNT_ID");
+  const project = encodeURIComponent(output.projectName);
+  const projectPath = `accounts/${encodeURIComponent(accountId)}/pages/projects/${project}`;
+  const existing = await cloudflareApi(env, projectPath, undefined, true);
+  if (existing === undefined) {
+    await cloudflareApi(env, `accounts/${encodeURIComponent(accountId)}/pages/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: output.projectName, production_branch: "main" }),
+    });
+  }
+
+  const bindings = Object.fromEntries(
+    output.bindings.map(({ name, sourceNodeId }) => [name, sourceResult(results, sourceNodeId)]),
+  );
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(output.projectName)}</title></head><body><main><h1>${escapeHtml(output.projectName)}</h1><pre>${escapeHtml(JSON.stringify(bindings, null, 2))}</pre></main></body></html>`;
+  const hash = await sha256(html);
+  const form = new FormData();
+  form.set("manifest", JSON.stringify({ "/index.html": hash }));
+  form.set(hash, new Blob([html], { type: "text/html; charset=utf-8" }), hash);
+  const deployment = await cloudflareApi(env, `${projectPath}/deployments`, {
+    method: "POST",
+    body: form,
+  });
+  return { projectName: output.projectName, deployment: deployment?.result ?? null };
+}
+
+async function runOutput(
+  node: OutputNode,
+  document: WorkflowDocument,
+  results: NodeResults,
+  env: Env,
+): Promise<JsonValue> {
+  const value = incomingValue(document, node, results);
+  switch (node.data.output.type) {
+    case "text":
+      return textValue(value);
+    case "csv":
+      return createCsv(value, node.data.output);
+    case "emails":
+      return sendEmails(value, node.data.output, env);
+    case "site":
+      return deploySite(node.data.output, results, env);
+  }
+}
+
+async function runInput(node: InputNode, env: Env): Promise<JsonValue> {
+  switch (node.data.input.type) {
+    case "jira":
+      return readJira(node.data.input);
+    case "workers-observability":
+      return readWorkersObservability(node.data.input, env);
+  }
+}
+
+function dependencies(document: WorkflowDocument, node: WorkflowNode): string[] {
+  const ids = document.edges.filter(({ target }) => target === node.id).map(({ source }) => source);
+  if (node.type === "connector")
+    ids.push(...node.data.bindings.map(({ sourceNodeId }) => sourceNodeId));
+  if (node.type === "output" && node.data.output.type === "site") {
+    ids.push(...node.data.output.bindings.map(({ sourceNodeId }) => sourceNodeId));
+  }
+  return [...new Set(ids)];
+}
+
+function orderedNodes(document: WorkflowDocument): WorkflowNode[] {
+  const byId = new Map(document.nodes.map((node) => [node.id, node]));
+  const remaining = new Set(byId.keys());
+  const ordered: WorkflowNode[] = [];
+  while (remaining.size > 0) {
+    const ready = [...remaining].filter((id) =>
+      dependencies(document, byId.get(id)!).every((dependency) => !remaining.has(dependency)),
+    );
+    if (ready.length === 0) throw new Error("Workflow graph contains a dependency cycle");
+    for (const id of ready) {
+      ordered.push(byId.get(id)!);
+      remaining.delete(id);
+    }
+  }
+  return ordered;
+}
+
+/** Execute every declared graph node as an individually durable Cloudflare Workflow step. */
 export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
   override async run(event: WorkflowEvent<WorkflowRequest>, step: WorkflowStep): Promise<unknown> {
-    const result = await step.do("process request", async () => ({
-      browserSessionId: event.payload.browserSessionId,
-      payloadJson: JSON.stringify(event.payload.payload),
-      processedAt: new Date().toISOString(),
-    }));
+    const parsed = parseWorkflowDocument(event.payload.source);
+    if (Result.isFailure(parsed))
+      throw new Error(`Invalid workflow document: ${parsed.failure.message}`);
 
-    return { ...result, payload: JSON.parse(result.payloadJson) };
+    const document = parsed.success;
+    const results: NodeResults = {};
+    for (const node of orderedNodes(document)) {
+      // Keeping the durable step boundary to a string avoids RPC's recursive
+      // serialization type limit while preserving arbitrary JSON node results.
+      const resultJson = await step.do(
+        `run ${node.type} ${node.id}`,
+        REMOTE_STEP,
+        async (): Promise<string> => {
+          let result: JsonValue = null;
+          switch (node.type) {
+            case "input":
+              result = await runInput(node, this.env);
+              break;
+            case "connector":
+              result = await runConnector(node, results, this.env);
+              break;
+            case "output":
+              result = await runOutput(node, document, results, this.env);
+              break;
+          }
+          return JSON.stringify(result);
+        },
+      );
+      results[node.id] = JSON.parse(resultJson) as JsonValue;
+    }
+
+    return {
+      browserSessionId: event.payload.browserSessionId,
+      workflowName: document.name,
+      outputs: Object.fromEntries(
+        document.nodes.filter(({ type }) => type === "output").map(({ id }) => [id, results[id]]),
+      ),
+    };
   }
 }

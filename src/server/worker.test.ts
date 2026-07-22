@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { INITIAL_WORKFLOW_SOURCE } from "../shared/workflow-document.ts";
 
 vi.mock("cloudflare:workers", () => ({ WorkflowEntrypoint: class {} }));
 
 import worker, { type Env } from "./worker.ts";
 
-function createEnv() {
-  const fetch = vi.fn(() => Promise.resolve(Response.json({ state: null })));
+function createEnv(source: string | null = INITIAL_WORKFLOW_SOURCE) {
+  const fetch = vi.fn(() => Promise.resolve(Response.json({ source })));
   const get = vi.fn(() => ({ fetch }));
   const idFromName = vi.fn((name: string) => name as unknown as DurableObjectId);
   const create = vi.fn(() => Promise.resolve({ id: "workflow-123" }));
@@ -64,13 +65,12 @@ describe("worker", () => {
   });
 
   it("starts a workflow from a POST request", async () => {
-    const { env, create } = createEnv();
+    const { env, create, idFromName, fetch } = createEnv();
     const browserId = "b67e5500-10b1-4af9-8420-1c5d2b42ab09";
     const response = await worker.fetch(
       new Request("https://example.com/api/workflows", {
         method: "POST",
         headers: { Cookie: `__Host-team_browser=${browserId}` },
-        body: JSON.stringify({ action: "send-email" }),
       }),
       env,
     );
@@ -79,14 +79,16 @@ describe("worker", () => {
     await expect(response.json()).resolves.toEqual({ instanceId: "workflow-123" });
     expect(create).toHaveBeenCalledWith({
       id: expect.any(String),
-      params: { browserSessionId: browserId, payload: { action: "send-email" } },
+      params: { browserSessionId: browserId, source: INITIAL_WORKFLOW_SOURCE },
     });
+    expect(idFromName).toHaveBeenCalledWith(`v1:${browserId}`);
+    expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ method: "GET" }));
   });
 
-  it("rejects an invalid workflow request body", async () => {
-    const { env, create } = createEnv();
+  it("rejects a run when the browser has no saved workflow", async () => {
+    const { env, create } = createEnv(null);
     const response = await worker.fetch(
-      new Request("https://example.com/api/workflows", { method: "POST", body: "{" }),
+      new Request("https://example.com/api/workflows", { method: "POST" }),
       env,
     );
 

@@ -6,7 +6,7 @@ const BROWSER_COOKIE = "__Host-team_browser";
 const WORKFLOW_SOURCE_KEY = "workflowSource";
 
 export { WorkflowRunner } from "./workflow.ts";
-import type { JsonValue, WorkflowRequest } from "./workflow.ts";
+import type { WorkflowRequest } from "./workflow.ts";
 
 type AssetsBinding = { fetch(request: Request): Promise<Response> };
 type BrowserSessionNamespace = DurableObjectNamespace;
@@ -15,6 +15,11 @@ export type Env = {
   readonly ASSETS: AssetsBinding;
   readonly BROWSER_SESSION: BrowserSessionNamespace;
   readonly WORKFLOW: Workflow<WorkflowRequest>;
+  readonly AI: Ai;
+  readonly SEND_EMAIL: SendEmail;
+  readonly EMAIL_FROM?: string;
+  readonly CLOUDFLARE_API_TOKEN?: string;
+  readonly CLOUDFLARE_ACCOUNT_ID?: string;
 };
 
 class BrowserSessionRequestError extends Schema.TaggedErrorClass<BrowserSessionRequestError>()(
@@ -42,18 +47,24 @@ function browserCookie(browserId: string): string {
 }
 
 async function startWorkflow(request: Request, env: Env): Promise<Response> {
-  let payload: JsonValue;
-  try {
-    payload = await request.json<JsonValue>();
-  } catch {
-    return Response.json({ error: "Request body must be valid JSON" }, { status: 400 });
-  }
-
   const existingBrowserId = readCookie(request, BROWSER_COOKIE);
   const browserSessionId = existingBrowserId ?? crypto.randomUUID();
+  const sessionId = env.BROWSER_SESSION.idFromName(`v1:${browserSessionId}`);
+  const storedResponse = await env.BROWSER_SESSION.get(sessionId).fetch(
+    new Request(new URL("/api/browser-session", request.url), { method: "GET" }),
+  );
+  if (!storedResponse.ok) {
+    return Response.json({ error: "Workflow storage is unavailable" }, { status: 503 });
+  }
+  const stored = await storedResponse.json<unknown>();
+  const decoded = Schema.decodeUnknownResult(WorkflowSourceResponse)(stored);
+  if (Result.isFailure(decoded) || decoded.success.source === null) {
+    return Response.json({ error: "Save a valid workflow before running it" }, { status: 400 });
+  }
+
   const instance = await env.WORKFLOW.create({
     id: crypto.randomUUID(),
-    params: { browserSessionId, payload },
+    params: { browserSessionId, source: decoded.success.source },
   });
   const headers = new Headers({ "Content-Type": "application/json" });
   if (existingBrowserId === undefined)
