@@ -14,4 +14,8 @@
     "not_found_handling": "single-page-application",
   },
   "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "BROWSER_SESSION", "class_name": "BrowserSession" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BrowserSession"] }],
 }
