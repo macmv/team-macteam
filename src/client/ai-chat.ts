@@ -45,7 +45,7 @@ export async function chatWithWorkflow(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ messages, source, mode }),
   });
-  const body: unknown = await response.json().catch(() => undefined);
+  const body: unknown = await response.json().catch(() => {});
   if (!response.ok) {
     const message =
       typeof body === "object" && body !== null && "error" in body

@@ -22,7 +22,7 @@ type AccessEnv = { readonly ACCESS_TEAM_DOMAIN?: string; readonly ACCESS_AUD?: s
 
 /** Accept a team name, hostname, or full URL and return the canonical origin. */
 function normalizeTeamDomain(value: string): string {
-  const trimmed = value.trim().replace(/\/+$/, "");
+  const trimmed = value.trim().replace(/\/+$/u, "");
   if (trimmed === "") return trimmed;
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
   if (trimmed.includes(".")) return `https://${trimmed}`;
@@ -44,11 +44,11 @@ export function accessConfig(env: AccessEnv): AccessConfig | undefined {
 }
 
 function base64urlToBytes(value: string): Uint8Array<ArrayBuffer> {
-  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const base64 = value.replaceAll("-", "+").replaceAll("_", "/");
   const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
   const binary = atob(padded);
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.codePointAt(index)!;
   return bytes;
 }
 

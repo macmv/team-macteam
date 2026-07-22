@@ -39,7 +39,7 @@ export function loadTurnstile(): Promise<TurnstileApi> {
 
   loadPromise = new Promise<TurnstileApi>((resolve, reject) => {
     window.onloadTurnstileCallback = () => {
-      if (window.turnstile !== undefined) resolve(window.turnstile);
+      if (window.turnstile) resolve(window.turnstile);
       else reject(new Error("Turnstile loaded without an API"));
     };
     const script = document.createElement("script");
@@ -50,6 +50,7 @@ export function loadTurnstile(): Promise<TurnstileApi> {
       loadPromise = undefined;
       reject(new Error("Turnstile script failed to load"));
     });
+    // oxlint-disable-next-line unicorn/prefer-dom-node-append -- Worker DOM types select Body.append
     document.head.appendChild(script);
   });
   return loadPromise;

@@ -130,7 +130,7 @@ function parseDecisionBody(body: unknown): unknown {
 
 function apiEndpoint(base: URL, path: string): URL {
   const url = new URL(base.toString());
-  url.pathname = `${url.pathname.replace(/\/$/, "")}/${path.replace(/^\//, "")}`;
+  url.pathname = `${url.pathname.replace(/\/$/u, "")}/${path.replace(/^\//u, "")}`;
   url.search = "";
   url.hash = "";
   return url;
@@ -228,16 +228,18 @@ function tokenizeSelector(selector: string): Array<string | number> {
   const tokens: Array<string | number> = [];
   const expression = selector.slice(1);
   const pattern =
-    /\.([A-Za-z_$][\w$-]*)|\[(\d+)\]|\["((?:[^"\\]|\\.)*)"\]|\['((?:[^'\\]|\\.)*)'\]/gy;
+    /\.([A-Za-z_$][\w$-]*)|\[(\d+)\]|\["((?:[^"\\]|\\.)*)"\]|\['((?:[^'\\]|\\.)*)'\]/guy;
   let offset = 0;
   while (offset < expression.length) {
     pattern.lastIndex = offset;
     const match = pattern.exec(expression);
     if (match === null) throw new Error(`Unsupported selector syntax: ${selector}`);
     if (match[1] !== undefined) tokens.push(match[1]);
-    else if (match[2] !== undefined) tokens.push(Number(match[2]));
-    else
-      tokens.push(JSON.parse(`"${(match[3] ?? match[4] ?? "").replace(/"/g, '\\"')}"`) as string);
+    else if (match[2]) tokens.push(Number(match[2]));
+    else {
+      const quoted = (match[3] ?? match[4] ?? "").replaceAll('"', '\\"');
+      tokens.push(JSON.parse(`"${quoted}"`) as string);
+    }
     offset = pattern.lastIndex;
   }
   return tokens;
@@ -430,7 +432,7 @@ function textValue(value: JsonValue): string {
 function csvCell(value: JsonValue, delimiter: string): string {
   const raw =
     value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
-  return raw.includes(delimiter) || /["\r\n]/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw;
+  return raw.includes(delimiter) || /["\r\n]/u.test(raw) ? `"${raw.replaceAll('"', '""')}"` : raw;
 }
 
 function createCsv(value: JsonValue, output: CsvOutput): string {
@@ -545,12 +547,12 @@ function generatedSiteOutput(value: JsonValue, configured: SiteOutput): SiteOutp
   return Result.isSuccess(decoded) ? { ...configured, files: decoded.success.files } : configured;
 }
 
-async function runOutput(
+function runOutput(
   node: OutputNode,
   document: WorkflowDocument,
   results: NodeResults,
   env: Env,
-): Promise<JsonValue> {
+): JsonValue | Promise<JsonValue> {
   const value = incomingValue(document, node, results);
   switch (node.data.output.type) {
     case "text":
@@ -564,7 +566,7 @@ async function runOutput(
   }
 }
 
-async function runInput(node: InputNode, env: Env): Promise<JsonValue> {
+function runInput(node: InputNode, env: Env): JsonValue | Promise<JsonValue> {
   switch (node.data.input.type) {
     case "jira":
       return readDemoIssues();

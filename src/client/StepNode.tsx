@@ -60,7 +60,12 @@ function nodeDetail(node: WorkflowNode): string {
 }
 
 function modelProviderIcon(node: WorkflowNode): string | undefined {
+  if (node.type === "input" && node.data.input.type === "jira") return "/assets/jira.ico";
+  if (node.type === "input") return "/assets/globe.svg";
   if (node.type !== "connector" && node.type !== "decider") return undefined;
+  if (node.type === "connector" && node.data.connectorType === "query-logs") {
+    return "/assets/datadog.ico";
+  }
   if (!("model" in node.data)) return undefined;
   if (node.data.model.includes("meta/")) return "/assets/meta.ico";
   if (node.data.model.includes("mistral")) return "/assets/mistral.ico";

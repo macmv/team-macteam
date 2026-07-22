@@ -132,18 +132,20 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("WorkflowRunner", () => {
   it("executes every action declared by the workflow schema", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = new URL(
         typeof input === "string" ? input : input instanceof URL ? input : input.url,
       );
       if (url.pathname.endsWith("/workers/observability/telemetry/query")) {
-        return Response.json({ result: { events: [{ message: "ok" }] } });
+        return Promise.resolve(Response.json({ result: { events: [{ message: "ok" }] } }));
       }
-      if (init?.method === undefined) return Response.json({}, { status: 404 });
+      if (init?.method === undefined) return Promise.resolve(Response.json({}, { status: 404 }));
       if (url.pathname.endsWith("/deployments")) {
-        return Response.json({ success: true, result: { url: "https://deployment.pages.dev" } });
+        return Promise.resolve(
+          Response.json({ success: true, result: { url: "https://deployment.pages.dev" } }),
+        );
       }
-      return Response.json({ success: true, result: {} });
+      return Promise.resolve(Response.json({ success: true, result: {} }));
     });
     const aiRun = vi.fn().mockResolvedValue({ response: "weekly report" });
     const gatewayRun = vi
@@ -157,7 +159,7 @@ describe("WorkflowRunner", () => {
       CLOUDFLARE_API_TOKEN: "cloudflare-token",
       CLOUDFLARE_ACCOUNT_ID: "account-id",
     } as unknown as Env;
-    const stepDo = vi.fn(async (_name: string, _config: unknown, callback: () => Promise<string>) =>
+    const stepDo = vi.fn((_name: string, _config: unknown, callback: () => Promise<string>) =>
       callback(),
     );
     const step = { do: stepDo } as unknown as WorkflowStep;
@@ -285,7 +287,7 @@ describe("WorkflowRunner", () => {
         get: vi.fn(() => ({ fetch: recordAction })),
       },
     } as unknown as Env;
-    const stepDo = vi.fn(async (_name: string, _config: unknown, callback: () => Promise<string>) =>
+    const stepDo = vi.fn((_name: string, _config: unknown, callback: () => Promise<string>) =>
       callback(),
     );
     const runner = new WorkflowRunner({} as ExecutionContext, env);
@@ -348,7 +350,7 @@ describe("WorkflowRunner", () => {
       "@cf/test/model",
       expect.objectContaining({
         prompt: expect.stringMatching(
-          /Possible outputs:[\s\S]*"instanceId": "loop"[\s\S]*"instanceId": "done"[\s\S]*Emit only the raw JSON object: no Markdown, no code fences, no commentary, and no text before or after the JSON\./,
+          /Possible outputs:[\s\S]*"instanceId": "loop"[\s\S]*"instanceId": "done"[\s\S]*Emit only the raw JSON object: no Markdown, no code fences, no commentary, and no text before or after the JSON\./u,
         ),
       }),
     );
@@ -397,7 +399,7 @@ describe("WorkflowRunner", () => {
       },
     } as unknown as Env;
     const step = {
-      do: async (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
+      do: (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
     } as unknown as WorkflowStep;
 
     await expect(
@@ -559,7 +561,7 @@ describe("WorkflowRunner", () => {
       AI: { run: vi.fn().mockResolvedValue({ response: '{"nextInstanceId":"missing"}' }) },
     } as unknown as Env;
     const step = {
-      do: async (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
+      do: (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
     } as unknown as WorkflowStep;
     const runner = new WorkflowRunner({} as ExecutionContext, env);
 
