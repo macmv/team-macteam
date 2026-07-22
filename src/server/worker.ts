@@ -43,7 +43,26 @@ function assistantSystemPrompt(mode: AssistantMode, workflow: unknown): string {
   if (mode === "text") {
     return `You are the knowledgeable text assistant inside this workflow builder. Answer the user's questions clearly using the product context and current workflow below. Explain possible edits, but do not claim to apply changes and do not generate a replacement workflow unless explicitly asked to show an example. Respond ONLY with JSON shaped {"message":"your answer"}; never include source.\n\n${context}`;
   }
-  return `You are the workflow-generation assistant inside this visual workflow builder. Create or edit workflows from natural-language requests. If essential details are ambiguous and different choices would materially change the workflow, ask one concise clarifying question and respond ONLY with {"message":"your question","clarification":true}; do not include source. Otherwise, return the COMPLETE updated workflow, never a patch or fragment. Preserve schemaVersion 1, use unique node and edge IDs, ensure every edge endpoint and binding sourceNodeId exists, and lay nodes out left-to-right with readable spacing. Use valid absolute URLs and use @cf/meta/llama-3.3-70b-instruct-fp8-fast as the default AI model. Do not invent fields or node types. Respond ONLY with JSON shaped {"message":"brief summary","source":"the complete workflow serialized as a JSON string"}. The source field is required for every non-clarification response.\n\n${WORKFLOW_SCHEMA_PROMPT}\n\n${context}`;
+  return `You are the workflow-generation assistant inside this visual workflow builder. Create or edit workflows from natural-language requests. If essential details are ambiguous and different choices would materially change the workflow, ask one concise clarifying question and respond ONLY with {"message":"your question","clarification":true}; do not include source. Otherwise, return the COMPLETE updated workflow, never a patch or fragment. Preserve schemaVersion 1, use unique node and edge IDs, ensure every edge endpoint and binding sourceNodeId exists, and lay nodes out left-to-right with readable spacing. Use valid absolute URLs and use @cf/meta/llama-3.3-70b-instruct-fp8-fast as the default AI model. Do not invent fields or node types. Respond ONLY with JSON shaped {"message":"brief summary","source":{the complete workflow as a nested JSON object}}. Never encode source as a string. The source field is required for every non-clarification response.\n\n${WORKFLOW_SCHEMA_PROMPT}\n\n${context}`;
+}
+
+function parseModelJson(text: string): unknown {
+  const unwrapped = text
+    .replace(/^```(?:json)?\s*/iu, "")
+    .replace(/\s*```$/u, "")
+    .trim();
+  try {
+    return JSON.parse(unwrapped);
+  } catch {
+    const start = unwrapped.indexOf("{");
+    const end = unwrapped.lastIndexOf("}");
+    if (start === -1 || end <= start) return undefined;
+    try {
+      return JSON.parse(unwrapped.slice(start, end + 1));
+    } catch {
+      return undefined;
+    }
+  }
 }
 
 function extractAssistantJson(
@@ -56,24 +75,20 @@ function extractAssistantJson(
         ? String(response.response)
         : undefined;
   if (text === undefined) return undefined;
-  try {
-    const value: unknown = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
-    if (typeof value !== "object" || value === null || !("message" in value)) return undefined;
-    const source = (value as { source?: unknown }).source;
-    return {
-      message: String(value.message),
-      ...((value as { clarification?: unknown }).clarification === true
-        ? { clarification: true }
+  const value = parseModelJson(text);
+  if (typeof value !== "object" || value === null || !("message" in value)) return undefined;
+  const source = (value as { source?: unknown }).source;
+  return {
+    message: String(value.message),
+    ...((value as { clarification?: unknown }).clarification === true
+      ? { clarification: true }
+      : {}),
+    ...(typeof source === "string"
+      ? { source }
+      : typeof source === "object" && source !== null
+        ? { source: JSON.stringify(source) }
         : {}),
-      ...(typeof source === "string"
-        ? { source }
-        : typeof source === "object" && source !== null
-          ? { source: JSON.stringify(source) }
-          : {}),
-    };
-  } catch {
-    return undefined;
-  }
+  };
 }
 
 async function handleAssistant(request: Request, env: Env): Promise<Response> {
@@ -110,7 +125,12 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
   try {
     const result = await env.AI.run(
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-      { messages: [{ role: "system", content: system }, ...messages] },
+      {
+        messages: [{ role: "system", content: system }, ...messages],
+        response_format: { type: "json_object" },
+        max_tokens: 8192,
+        temperature: 0.2,
+      },
       env.AI_GATEWAY_ID === undefined ? undefined : { gateway: { id: env.AI_GATEWAY_ID } },
     );
     const answer = extractAssistantJson(result);

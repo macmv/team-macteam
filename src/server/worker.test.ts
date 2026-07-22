@@ -143,7 +143,12 @@ describe("worker", () => {
     });
     expect(run).toHaveBeenCalledWith(
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-      expect.objectContaining({ messages: expect.any(Array) }),
+      expect.objectContaining({
+        messages: expect.any(Array),
+        response_format: { type: "json_object" },
+        max_tokens: 8192,
+        temperature: 0.2,
+      }),
       { gateway: { id: "test-gateway" } },
     );
   });
