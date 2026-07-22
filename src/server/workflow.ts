@@ -18,6 +18,7 @@ import {
   type WorkersObservabilityInput,
 } from "../shared/workflow-schema.ts";
 import type { Env } from "./worker.ts";
+import type { WorkflowActionRecord } from "./worker.ts";
 import { buildConnectorPrompt } from "./connector-prompt.ts";
 
 export type JsonValue =
@@ -41,6 +42,25 @@ const REMOTE_STEP = {
   retries: { limit: 3, delay: "2 seconds", backoff: "exponential" },
   timeout: "2 minutes",
 } as const;
+
+async function recordAction(
+  env: Env,
+  browserSessionId: string,
+  workflowInstanceId: string,
+  action: WorkflowActionRecord,
+): Promise<void> {
+  // Some unit tests exercise the runner with only the binding needed by the
+  // node under test. Production always supplies BROWSER_SESSION.
+  if (env.BROWSER_SESSION === undefined) return;
+  const objectId = env.BROWSER_SESSION.idFromName(`v1:${browserSessionId}`);
+  const response = await env.BROWSER_SESSION.get(objectId).fetch(
+    new Request("https://browser-session/actions", {
+      method: "PUT",
+      body: JSON.stringify({ ...action, workflowInstanceId }),
+    }),
+  );
+  if (!response.ok) throw new Error(`Unable to record workflow action ${action.id}`);
+}
 
 function requireEnv(value: string | undefined, name: string): string {
   if (value === undefined || value.length === 0) throw new Error(`${name} is not configured`);
@@ -486,33 +506,65 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
     let invocation = 0;
     const executeNode = async (node: WorkflowNode): Promise<JsonValue> => {
       const invocationId = invocation++;
+      const actionId = `${event.instanceId}:${invocationId}`;
+      const baseAction = {
+        id: actionId,
+        invocation: invocationId,
+        nodeId: node.id,
+        nodeType: node.type,
+        label: node.data.label,
+      } as const;
+      await recordAction(this.env, event.payload.browserSessionId, event.instanceId, {
+        ...baseAction,
+        status: "queued",
+      });
       // Keeping the durable step boundary to a string avoids RPC's recursive
       // serialization type limit while preserving arbitrary JSON node results.
-      const resultJson = await step.do(
-        `run ${invocationId} ${node.type} ${node.id}`,
-        REMOTE_STEP,
-        async (): Promise<string> => {
-          let result: JsonValue = null;
-          switch (node.type) {
-            case "trigger":
-              result = event.payload.payload;
-              break;
-            case "input":
-              result = await runInput(node, this.env);
-              break;
-            case "connector":
-              result = await runConnector(node, document, results, this.env);
-              break;
-            case "decider":
-              result = { nextInstanceId: await runDecider(node, document, results, this.env) };
-              break;
-            case "output":
-              result = await runOutput(node, document, results, this.env);
-              break;
-          }
-          return JSON.stringify(result);
-        },
-      );
+      const resultJson = await step
+        .do(
+          `run ${invocationId} ${node.type} ${node.id}`,
+          REMOTE_STEP,
+          async (): Promise<string> => {
+            await recordAction(this.env, event.payload.browserSessionId, event.instanceId, {
+              ...baseAction,
+              status: "running",
+              startedAt: new Date().toISOString(),
+            });
+            let result: JsonValue = null;
+            switch (node.type) {
+              case "trigger":
+                result = event.payload.payload;
+                break;
+              case "input":
+                result = await runInput(node, this.env);
+                break;
+              case "connector":
+                result = await runConnector(node, document, results, this.env);
+                break;
+              case "decider":
+                result = { nextInstanceId: await runDecider(node, document, results, this.env) };
+                break;
+              case "output":
+                result = await runOutput(node, document, results, this.env);
+                break;
+            }
+            return JSON.stringify(result);
+          },
+        )
+        .catch(async (cause: unknown) => {
+          await recordAction(this.env, event.payload.browserSessionId, event.instanceId, {
+            ...baseAction,
+            status: "failed",
+            completedAt: new Date().toISOString(),
+            error: cause instanceof Error ? cause.message : String(cause),
+          });
+          throw cause;
+        });
+      await recordAction(this.env, event.payload.browserSessionId, event.instanceId, {
+        ...baseAction,
+        status: "completed",
+        completedAt: new Date().toISOString(),
+      });
       return JSON.parse(resultJson) as JsonValue;
     };
 

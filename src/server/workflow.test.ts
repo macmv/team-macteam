@@ -309,7 +309,19 @@ describe("WorkflowRunner", () => {
       .fn()
       .mockResolvedValueOnce({ response: JSON.stringify({ nextInstanceId: "loop" }) })
       .mockResolvedValueOnce({ response: JSON.stringify({ nextInstanceId: "done" }) });
-    const env = { AI: { run: aiRun } } as unknown as Env;
+    const actionUpdates: Array<{ id: string; nodeId: string; invocation: number; status: string }> =
+      [];
+    const recordAction = vi.fn(async (request: Request) => {
+      actionUpdates.push(await request.json());
+      return new Response(null, { status: 204 });
+    });
+    const env = {
+      AI: { run: aiRun },
+      BROWSER_SESSION: {
+        idFromName: vi.fn(() => "browser-object"),
+        get: vi.fn(() => ({ fetch: recordAction })),
+      },
+    } as unknown as Env;
     const stepDo = vi.fn(async (_name: string, _config: unknown, callback: () => Promise<string>) =>
       callback(),
     );
@@ -338,6 +350,13 @@ describe("WorkflowRunner", () => {
       "run 2 output loop",
       "run 3 decider decide",
       "run 4 output done",
+    ]);
+    expect(actionUpdates.filter(({ status }) => status === "completed")).toEqual([
+      expect.objectContaining({ id: "instance-id:0", nodeId: "jira", invocation: 0 }),
+      expect.objectContaining({ id: "instance-id:1", nodeId: "decide", invocation: 1 }),
+      expect.objectContaining({ id: "instance-id:2", nodeId: "loop", invocation: 2 }),
+      expect.objectContaining({ id: "instance-id:3", nodeId: "decide", invocation: 3 }),
+      expect.objectContaining({ id: "instance-id:4", nodeId: "done", invocation: 4 }),
     ]);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(aiRun).toHaveBeenCalledWith(

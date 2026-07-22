@@ -11,7 +11,25 @@ import type { JsonValue, WorkflowRequest } from "./workflow.ts";
 
 type AssetsBinding = { fetch(request: Request): Promise<Response> };
 type BrowserSessionNamespace = DurableObjectNamespace;
-type WorkflowInstanceRecord = { readonly id: string; readonly createdAt: string };
+export type WorkflowActionRecord = {
+  readonly id: string;
+  readonly invocation: number;
+  readonly nodeId: string;
+  readonly nodeType: string;
+  readonly label: string;
+  readonly status: "queued" | "running" | "completed" | "failed";
+  readonly startedAt?: string;
+  readonly completedAt?: string;
+  readonly error?: string;
+};
+
+type WorkflowInstanceRecord = {
+  readonly id: string;
+  readonly createdAt: string;
+  readonly actions?: ReadonlyArray<WorkflowActionRecord>;
+};
+
+type WorkflowActionUpdate = WorkflowActionRecord & { readonly workflowInstanceId: string };
 
 export type Env = {
   readonly ASSETS: AssetsBinding;
@@ -309,12 +327,58 @@ export class BrowserSession {
               this.state.storage.get<Array<WorkflowInstanceRecord>>(WORKFLOW_INSTANCES_KEY),
             catch: () => new BrowserSessionStorageError({ operation: "read" }),
           })) ?? [];
+        const existing = records.findIndex(({ id }) => id === record.id);
+        const next = [...records];
+        if (existing === -1) next.unshift(record);
+        else next[existing] = { ...next[existing], ...record };
         yield* Effect.tryPromise({
-          try: () => this.state.storage.put(WORKFLOW_INSTANCES_KEY, [record, ...records]),
+          try: () => this.state.storage.put(WORKFLOW_INSTANCES_KEY, next),
           catch: () => new BrowserSessionStorageError({ operation: "write" }),
         });
         return new Response(null, { status: 204 });
       }
+    }
+
+    if (url.pathname === "/actions" && request.method === "PUT") {
+      const update = (yield* Effect.tryPromise({
+        try: () => request.json(),
+        catch: () => new BrowserSessionRequestError({ message: "Request body must be JSON" }),
+      })) as WorkflowActionUpdate;
+      if (
+        typeof update.workflowInstanceId !== "string" ||
+        typeof update.id !== "string" ||
+        typeof update.nodeId !== "string"
+      ) {
+        return yield* Effect.fail(
+          new BrowserSessionRequestError({ message: "Invalid workflow action" }),
+        );
+      }
+      const records =
+        (yield* Effect.tryPromise({
+          try: () => this.state.storage.get<Array<WorkflowInstanceRecord>>(WORKFLOW_INSTANCES_KEY),
+          catch: () => new BrowserSessionStorageError({ operation: "read" }),
+        })) ?? [];
+      let matched = false;
+      const next = records.map((record) => {
+        if (record.id !== update.workflowInstanceId) return record;
+        matched = true;
+        const { workflowInstanceId: _, ...action } = update;
+        const actions = [...(record.actions ?? [])];
+        const existing = actions.findIndex(({ id }) => id === action.id);
+        if (existing === -1) actions.push(action);
+        else actions[existing] = { ...actions[existing], ...action };
+        actions.sort((left, right) => left.invocation - right.invocation);
+        return { ...record, actions };
+      });
+      if (!matched) {
+        const { workflowInstanceId: id, ...action } = update;
+        next.unshift({ id, createdAt: new Date().toISOString(), actions: [action] });
+      }
+      yield* Effect.tryPromise({
+        try: () => this.state.storage.put(WORKFLOW_INSTANCES_KEY, next),
+        catch: () => new BrowserSessionStorageError({ operation: "write" }),
+      });
+      return new Response(null, { status: 204 });
     }
 
     if (request.method === "GET") {

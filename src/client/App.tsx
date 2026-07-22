@@ -888,7 +888,43 @@ type WorkflowInstance = {
   readonly status: string;
   readonly error?: { readonly name: string; readonly message: string };
   readonly output?: unknown;
+  readonly actions?: ReadonlyArray<{
+    readonly id: string;
+    readonly invocation: number;
+    readonly nodeId: string;
+    readonly nodeType: string;
+    readonly label: string;
+    readonly status: "queued" | "running" | "completed" | "failed";
+    readonly startedAt?: string;
+    readonly completedAt?: string;
+    readonly error?: string;
+  }>;
 };
+
+function ActionTimeline({
+  actions,
+  compact = false,
+}: {
+  readonly actions: WorkflowInstance["actions"];
+  readonly compact?: boolean;
+}) {
+  if (!actions?.length) return <p className="action-history__empty">No steps have run yet.</p>;
+  return (
+    <ol className={compact ? "action-timeline action-timeline--compact" : "action-timeline"}>
+      {actions.map((action) => (
+        <li className={`action-card action-card--${action.status}`} key={action.id}>
+          <span>#{action.invocation + 1}</span>
+          <strong>{action.label}</strong>
+          <small>
+            {action.nodeType} · {action.nodeId}
+          </small>
+          <b>{action.status}</b>
+          {action.error !== undefined && <em>{action.error}</em>}
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 function InstancesPage() {
   const [instances, setInstances] = useState<ReadonlyArray<WorkflowInstance>>([]);
@@ -938,13 +974,21 @@ function InstancesPage() {
         ) : (
           <div className="instance-rows">
             {instances.map((instance) => (
-              <button key={instance.id} type="button" onClick={() => setSelectedId(instance.id)}>
+              <button
+                className="instance-row"
+                key={instance.id}
+                type="button"
+                onClick={() => setSelectedId(instance.id)}
+              >
                 <i className={`status-dot status-dot--${instance.status}`} />
-                <span>
+                <span className="instance-row__identity">
                   <strong>{instance.id}</strong>
                   <small>{new Date(instance.createdAt).toLocaleString()}</small>
                 </span>
                 <b>{instance.status}</b>
+                <div className="instance-row__actions">
+                  <ActionTimeline actions={instance.actions} compact />
+                </div>
               </button>
             ))}
           </div>
@@ -966,7 +1010,10 @@ function InstancesPage() {
               <dt>Started</dt>
               <dd>{new Date(selected.createdAt).toLocaleString()}</dd>
               <dt>Current activity</dt>
-              <dd>{selected.status === "running" ? "Processing request" : "No active step"}</dd>
+              <dd>
+                {selected.actions?.findLast(({ status }) => status === "running")?.label ??
+                  (selected.status === "running" ? "Preparing next step" : "No active step")}
+              </dd>
             </dl>
             {(selected.output !== undefined || selected.error !== undefined) && (
               <pre>{JSON.stringify(selected.output ?? selected.error, null, 2)}</pre>
