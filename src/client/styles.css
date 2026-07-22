@@ -400,8 +400,7 @@ button {
   stroke-width: 1.25;
 }
 
-.react-flow__controls,
-.react-flow__minimap {
+.react-flow__controls {
   overflow: hidden;
   border: 1px solid #111111;
   border-radius: 0;
@@ -410,6 +409,23 @@ button {
 
 .react-flow__controls-button {
   border-color: #d4d4d4;
+}
+
+.center-workflow-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #111111;
+  background: #ffffff;
+  padding: 7px 10px;
+  font-size: 10px;
+  font-weight: 700;
+  box-shadow: 2px 2px 0 rgb(0 0 0 / 12%);
+}
+
+.center-workflow-button:hover {
+  background: #111111;
+  color: #ffffff;
 }
 
 .react-flow__attribution {

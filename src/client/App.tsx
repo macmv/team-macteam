@@ -5,7 +5,7 @@ import {
   Background,
   BackgroundVariant,
   Controls,
-  MiniMap,
+  Panel as ReactFlowPanel,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -183,7 +183,7 @@ function WorkflowEditor({
 }: WorkflowEditorProps) {
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
-  const { screenToFlowPosition } = useReactFlow<FlowNode, WorkflowEdge>();
+  const { fitView, screenToFlowPosition } = useReactFlow<FlowNode, WorkflowEdge>();
   const document = Result.isSuccess(parsed) ? parsed.success : undefined;
   const selectedNode = document?.nodes.find(({ id }) => id === selectedNodeId);
 
@@ -327,7 +327,18 @@ function WorkflowEditor({
           >
             <Background color="#d4d4d4" gap={24} size={1} variant={BackgroundVariant.Dots} />
             <Controls showInteractive={false} />
-            <MiniMap pannable zoomable nodeColor="#ffffff" nodeStrokeColor="#000000" />
+            <ReactFlowPanel position="bottom-center">
+              <button
+                aria-label="Center workflow"
+                className="center-workflow-button"
+                title="Center workflow"
+                type="button"
+                onClick={() => void fitView({ duration: 300, padding: 0.2 })}
+              >
+                <span aria-hidden="true">⌾</span>
+                Center
+              </button>
+            </ReactFlowPanel>
           </ReactFlow>
         )}
       </section>
