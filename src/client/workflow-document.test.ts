@@ -34,7 +34,18 @@ describe("workflow document", () => {
     { type: "text", format: "markdown" },
     { type: "csv", delimiter: ",", includeHeaders: true },
     { type: "emails", recipients: ["team@example.com"], subject: "Weekly report" },
-    { type: "site", projectName: "weekly-report", bindings: [] },
+    {
+      type: "site",
+      projectName: "weekly-report",
+      files: [
+        { path: "index.html", content: '<main id="app"></main>' },
+        { path: "styles.css", content: "main { display: grid; }" },
+        { path: "src/main.ts", content: "document.querySelector('#app')!.textContent = 'Hi';" },
+      ],
+      runtime: "sandbox",
+      database: "durable-object",
+      bindings: [],
+    },
   ])("accepts the $type output configuration", (output) => {
     const result = parseWorkflowDocument(
       workflowWithNode({
@@ -46,6 +57,29 @@ describe("workflow document", () => {
     );
 
     expect(Result.isSuccess(result)).toBe(true);
+  });
+
+  it("rejects a site without its source files", () => {
+    const result = parseWorkflowDocument(
+      workflowWithNode({
+        id: "output",
+        type: "output",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "Site",
+          description: "",
+          output: {
+            type: "site",
+            projectName: "weekly-report",
+            runtime: "sandbox",
+            database: "durable-object",
+            bindings: [],
+          },
+        },
+      }),
+    );
+
+    expect(Result.isFailure(result)).toBe(true);
   });
 
   it.each([
@@ -63,6 +97,23 @@ describe("workflow document", () => {
         type: "input",
         position: { x: 0, y: 0 },
         data: { label: "Input", description: "", input },
+      }),
+    );
+
+    expect(Result.isSuccess(result)).toBe(true);
+  });
+
+  it.each([
+    { type: "manual", payload: "{}" },
+    { type: "scheduled", cron: "0 9 * * 1", payload: "{}" },
+    { type: "reactive", event: "issue.updated", payload: "{}" },
+  ])("accepts the $type trigger configuration", (trigger) => {
+    const result = parseWorkflowDocument(
+      workflowWithNode({
+        id: "trigger",
+        type: "trigger",
+        position: { x: 0, y: 0 },
+        data: { label: "Trigger", description: "", trigger },
       }),
     );
 

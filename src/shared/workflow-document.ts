@@ -79,7 +79,7 @@ export function makeWorkflowNode(
         data: {
           label: "Manual trigger",
           description: "Start this workflow on demand",
-          payload: "{}",
+          trigger: { type: "manual", payload: "{}" },
         },
       };
     case "input":
@@ -100,7 +100,6 @@ export function makeWorkflowNode(
         position,
         data: {
           label: "AI transform",
-          description: "Transform bound inputs with a model",
           model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
           prompt: "Summarize the supplied issues as a concise weekly update.",
           bindings: [],
@@ -127,9 +126,19 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
   "name": "Weekly issue report",
   "nodes": [
     {
+      "id": "trigger-manual",
+      "type": "trigger",
+      "position": { "x": 280, "y": 40 },
+      "data": {
+        "label": "Manual trigger",
+        "description": "Start this workflow on demand",
+        "trigger": { "type": "manual", "payload": "{}" }
+      }
+    },
+    {
       "id": "input-jira",
       "type": "input",
-      "position": { "x": 280, "y": 40 },
+      "position": { "x": 280, "y": 200 },
       "data": {
         "label": "Jira issues",
         "description": "Import issues matching a JQL query",
@@ -143,10 +152,9 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
     {
       "id": "connector-summary",
       "type": "connector",
-      "position": { "x": 280, "y": 200 },
+      "position": { "x": 280, "y": 360 },
       "data": {
         "label": "Summarize issues",
-        "description": "Create a concise weekly update",
         "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         "prompt": "Summarize the supplied issues as a concise weekly update.",
         "bindings": [
@@ -157,7 +165,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
     {
       "id": "output-report",
       "type": "output",
-      "position": { "x": 280, "y": 360 },
+      "position": { "x": 280, "y": 520 },
       "data": {
         "label": "Markdown report",
         "description": "Publish the transformed result",
@@ -166,6 +174,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
     }
   ],
   "edges": [
+    { "id": "trigger-jira", "source": "trigger-manual", "target": "input-jira" },
     { "id": "jira-summary", "source": "input-jira", "target": "connector-summary" },
     { "id": "summary-report", "source": "connector-summary", "target": "output-report" }
   ]

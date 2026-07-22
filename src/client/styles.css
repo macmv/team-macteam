@@ -284,6 +284,78 @@ button {
   font-size: 10px;
 }
 
+.site-icon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 1px solid #111111;
+  background: #ffffff;
+  font-style: normal;
+}
+
+.site-detail {
+  padding: 0;
+}
+
+.site-detail__content {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: auto minmax(260px, 1fr) auto;
+}
+
+.site-detail__heading {
+  border-bottom: 1px solid #111111;
+  padding: 24px 28px 20px;
+}
+
+.site-detail__heading span,
+.site-detail__heading small {
+  color: #737373;
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.site-detail__heading h2 {
+  margin: 5px 0;
+  font-size: 20px;
+}
+
+.site-preview {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #ffffff;
+}
+
+.site-files {
+  border-top: 1px solid #111111;
+  padding: 18px 28px;
+}
+
+.site-files > strong {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.site-files ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-files li {
+  border: 1px solid #cccccc;
+  padding: 4px 7px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+}
+
 .builder {
   display: grid;
   min-height: 0;
@@ -399,11 +471,13 @@ button {
 }
 
 .delete-button {
-  margin-top: 2px;
+  margin-top: auto;
 }
 
 .node-settings {
   display: flex;
+  min-height: 100%;
+  flex: 1;
   flex-direction: column;
   gap: 28px;
 }
@@ -455,9 +529,71 @@ button {
 }
 .setting-row > input:not([type="checkbox"]),
 .setting-row > select,
-.setting-row > textarea {
+.setting-row > textarea,
+.setting-row > .settings-dropdown {
   width: 52%;
   flex: 0 0 52%;
+}
+
+.settings-dropdown {
+  position: relative;
+  min-width: 0;
+}
+
+.settings-dropdown__trigger {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid #b8b8b8;
+  background: #ffffff;
+  padding: 8px;
+  font-size: 11px;
+  text-align: left;
+}
+
+.settings-dropdown__trigger > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-dropdown__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  width: max(240px, 100%);
+  margin: 0;
+  border: 1px solid #111111;
+  background: #ffffff;
+  padding: 4px;
+  list-style: none;
+}
+
+.settings-dropdown__menu button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  padding: 7px 8px;
+  font-size: 11px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-dropdown__menu button:hover,
+.settings-dropdown__menu button:focus {
+  outline: 0;
+  background: #111111;
+  color: #ffffff;
+}
+
+.settings-dropdown__menu button.is-active {
+  font-weight: 700;
 }
 .setting-row--checkbox {
   align-items: center;

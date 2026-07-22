@@ -14,8 +14,9 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { Effect, Result } from "effect";
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { loadBrowserWorkflow, saveBrowserWorkflow } from "./browser-workflow.ts";
+import { renderSitePreview } from "./site-preview.ts";
 import { fromFlowNode, StepNode, toFlowNode, type FlowNode } from "./StepNode.tsx";
 import {
   INITIAL_WORKFLOW_SOURCE,
@@ -31,11 +32,11 @@ const PALETTE: ReadonlyArray<{
   readonly type: WorkflowNode["type"];
   readonly label: string;
   readonly mark: string;
-  readonly description: string;
+  readonly description?: string;
 }> = [
   { type: "trigger", label: "Trigger", mark: "!", description: "Start the workflow manually" },
   { type: "input", label: "Input", mark: "↳", description: "Import source data" },
-  { type: "connector", label: "AI connector", mark: "◇", description: "Transform with a model" },
+  { type: "connector", label: "AI connector", mark: "◇" },
   { type: "output", label: "Output", mark: "↗", description: "Publish the result" },
 ];
 
@@ -67,7 +68,7 @@ function updateWorkflowNodeText(
     case "input":
       return { ...node, data: { ...node.data, [field]: value } };
     case "connector":
-      return { ...node, data: { ...node.data, [field]: value } };
+      return { ...node, data: { ...node.data, label: value } };
     case "output":
       return { ...node, data: { ...node.data, [field]: value } };
   }
@@ -80,7 +81,30 @@ function updateWorkflowNodeDetail(
 ): WorkflowNode {
   switch (node.type) {
     case "trigger":
-      if (field === "payload") return { ...node, data: { ...node.data, payload: String(value) } };
+      if (field === "triggerType") {
+        const trigger =
+          value === "scheduled"
+            ? { type: "scheduled" as const, cron: "0 9 * * 1", payload: "{}" }
+            : value === "reactive"
+              ? { type: "reactive" as const, event: "issue.updated", payload: "{}" }
+              : { type: "manual" as const, payload: "{}" };
+        return { ...node, data: { ...node.data, trigger } };
+      }
+      if (field === "payload")
+        return {
+          ...node,
+          data: { ...node.data, trigger: { ...node.data.trigger, payload: String(value) } },
+        };
+      if (field === "cron" && node.data.trigger.type === "scheduled")
+        return {
+          ...node,
+          data: { ...node.data, trigger: { ...node.data.trigger, cron: String(value) } },
+        };
+      if (field === "event" && node.data.trigger.type === "reactive")
+        return {
+          ...node,
+          data: { ...node.data, trigger: { ...node.data.trigger, event: String(value) } },
+        };
       return node;
     case "input":
       if (field === "inputType") {
@@ -303,7 +327,7 @@ function WorkflowEditor({
               <span aria-hidden="true">{item.mark}</span>
               <span>
                 <strong>{item.label}</strong>
-                <small>{item.description}</small>
+                {item.description !== undefined && <small>{item.description}</small>}
               </span>
             </button>
           ))}
@@ -370,19 +394,48 @@ function WorkflowEditor({
                 onChange={(event) => updateSelectedNode("label", event.target.value)}
               />
             </SettingField>
-            <SettingField label="Description">
-              <textarea
-                rows={3}
-                value={selectedNode.data.description}
-                onChange={(event) => updateSelectedNode("description", event.target.value)}
-              />
-            </SettingField>
+            {selectedNode.type !== "connector" && (
+              <SettingField label="Description">
+                <textarea
+                  rows={3}
+                  value={selectedNode.data.description}
+                  onChange={(event) => updateSelectedNode("description", event.target.value)}
+                />
+              </SettingField>
+            )}
             {selectedNode.type === "trigger" && (
               <>
+                <SettingField label="Trigger type">
+                  <SettingDropdown
+                    value={selectedNode.data.trigger.type}
+                    options={[
+                      { value: "manual", label: "Manual" },
+                      { value: "scheduled", label: "Scheduled" },
+                      { value: "reactive", label: "Reactive" },
+                    ]}
+                    onChange={(value) => updateSelectedNode("triggerType", value)}
+                  />
+                </SettingField>
+                {selectedNode.data.trigger.type === "scheduled" && (
+                  <SettingField label="Cron schedule">
+                    <input
+                      value={selectedNode.data.trigger.cron}
+                      onChange={(event) => updateSelectedNode("cron", event.target.value)}
+                    />
+                  </SettingField>
+                )}
+                {selectedNode.data.trigger.type === "reactive" && (
+                  <SettingField label="Event name">
+                    <input
+                      value={selectedNode.data.trigger.event}
+                      onChange={(event) => updateSelectedNode("event", event.target.value)}
+                    />
+                  </SettingField>
+                )}
                 <SettingField label="JSON payload">
                   <textarea
                     rows={7}
-                    value={selectedNode.data.payload}
+                    value={selectedNode.data.trigger.payload}
                     onChange={(event) => updateSelectedNode("payload", event.target.value)}
                   />
                 </SettingField>
@@ -390,7 +443,7 @@ function WorkflowEditor({
                   className="run-button"
                   type="button"
                   disabled={triggerState === "starting"}
-                  onClick={() => void onTrigger(selectedNode.data.payload)}
+                  onClick={() => void onTrigger(selectedNode.data.trigger.payload)}
                 >
                   {triggerState === "starting"
                     ? "Starting…"
@@ -404,13 +457,14 @@ function WorkflowEditor({
             )}
             {selectedNode.type === "input" && (
               <SettingField label="Input type">
-                <select
+                <SettingDropdown
                   value={selectedNode.data.input.type}
-                  onChange={(event) => updateSelectedNode("inputType", event.target.value)}
-                >
-                  <option value="jira">Jira</option>
-                  <option value="workers-observability">Workers Observability</option>
-                </select>
+                  options={[
+                    { value: "jira", label: "Jira" },
+                    { value: "workers-observability", label: "Workers Observability" },
+                  ]}
+                  onChange={(value) => updateSelectedNode("inputType", value)}
+                />
               </SettingField>
             )}
             {selectedNode.type === "input" && selectedNode.data.input.type === "jira" && (
@@ -443,19 +497,19 @@ function WorkflowEditor({
             {selectedNode.type === "connector" && (
               <>
                 <SettingField label="Model">
-                  <select
+                  <SettingDropdown
                     value={selectedNode.data.model}
-                    onChange={(event) => updateSelectedNode("model", event.target.value)}
-                  >
-                    {!AI_MODELS.includes(selectedNode.data.model as (typeof AI_MODELS)[number]) && (
-                      <option value={selectedNode.data.model}>{selectedNode.data.model}</option>
-                    )}
-                    {AI_MODELS.map((model) => (
-                      <option key={model} value={model}>
-                        {model.replace("@cf/", "")}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      ...(AI_MODELS.includes(selectedNode.data.model as (typeof AI_MODELS)[number])
+                        ? []
+                        : [{ value: selectedNode.data.model, label: selectedNode.data.model }]),
+                      ...AI_MODELS.map((model) => ({
+                        value: model,
+                        label: model.replace("@cf/", ""),
+                      })),
+                    ]}
+                    onChange={(value) => updateSelectedNode("model", value)}
+                  />
                 </SettingField>
                 <SettingField label="Prompt">
                   <textarea
@@ -468,15 +522,16 @@ function WorkflowEditor({
             )}
             {selectedNode.type === "output" && (
               <SettingField label="Output type">
-                <select
+                <SettingDropdown
                   value={selectedNode.data.output.type}
-                  onChange={(event) => updateSelectedNode("outputType", event.target.value)}
-                >
-                  <option value="text">Markdown text</option>
-                  <option value="csv">CSV</option>
-                  <option value="emails">Email</option>
-                  <option value="site">Generated site</option>
-                </select>
+                  options={[
+                    { value: "text", label: "Markdown text" },
+                    { value: "csv", label: "CSV" },
+                    { value: "emails", label: "Email" },
+                    { value: "site", label: "Generated site" },
+                  ]}
+                  onChange={(value) => updateSelectedNode("outputType", value)}
+                />
               </SettingField>
             )}
             {selectedNode.type === "output" && selectedNode.data.output.type === "csv" && (
@@ -517,12 +572,37 @@ function WorkflowEditor({
               </>
             )}
             {selectedNode.type === "output" && selectedNode.data.output.type === "site" && (
-              <SettingField label="Project name">
-                <input
-                  value={selectedNode.data.output.projectName}
-                  onChange={(event) => updateSelectedNode("projectName", event.target.value)}
-                />
-              </SettingField>
+              <>
+                <SettingField label="Project name">
+                  <input
+                    value={selectedNode.data.output.projectName}
+                    onChange={(event) => updateSelectedNode("projectName", event.target.value)}
+                  />
+                </SettingField>
+                <SettingField label="Runtime">
+                  <SettingDropdown
+                    value={selectedNode.data.output.runtime}
+                    options={[
+                      { value: "sandbox", label: "Sandbox" },
+                      { value: "container", label: "Container" },
+                    ]}
+                    onChange={(value) => updateSelectedNode("runtime", value)}
+                  />
+                </SettingField>
+                <SettingField label="Database">
+                  <SettingDropdown
+                    value={selectedNode.data.output.database}
+                    options={[
+                      { value: "durable-object", label: "Durable Object SQLite" },
+                      { value: "d1", label: "D1" },
+                    ]}
+                    onChange={(value) => updateSelectedNode("database", value)}
+                  />
+                </SettingField>
+                <SettingField label="Files">
+                  <output>{selectedNode.data.output.files.length} source files</output>
+                </SettingField>
+              </>
             )}
             <button className="delete-button" type="button" onClick={deleteSelectedNode}>
               Delete step
@@ -577,6 +657,69 @@ function SettingField({
       </span>
       {children}
     </label>
+  );
+}
+
+function SettingDropdown({
+  value,
+  options,
+  onChange,
+}: {
+  readonly value: string;
+  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+  readonly onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const active = options.find((option) => option.value === value);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!(event.target instanceof Node) || !ref.current?.contains(event.target)) setOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open]);
+
+  return (
+    <div className="settings-dropdown" ref={ref}>
+      <button
+        className="settings-dropdown__trigger"
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((visible) => !visible)}
+      >
+        <span>{active?.label ?? value}</span>
+        <span aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <ul className="settings-dropdown__menu" role="listbox">
+          {options.map((option) => (
+            <li key={option.value} role="option" aria-selected={option.value === value}>
+              <button
+                className={option.value === value ? "is-active" : ""}
+                type="button"
+                onClick={() => {
+                  onChange(option.value);
+                  setOpen(false);
+                }}
+              >
+                {option.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -678,13 +821,96 @@ function InstancesPage() {
   );
 }
 
+function SitesPage({ source }: { readonly source: string }) {
+  const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
+  const sites = useMemo(
+    () =>
+      Result.isSuccess(parsed)
+        ? parsed.success.nodes.flatMap((node) =>
+            node.type === "output" && node.data.output.type === "site"
+              ? [{ id: node.id, site: node.data.output }]
+              : [],
+          )
+        : [],
+    [parsed],
+  );
+  const [selectedId, setSelectedId] = useState<string>();
+  const selected = sites.find(({ id }) => id === selectedId);
+
+  return (
+    <main className="instances-page sites-page">
+      <section className="instances-list">
+        <div className="instances-heading">
+          <div>
+            <span>Generated projects</span>
+            <h1>Sites</h1>
+          </div>
+          <strong>{sites.length} total</strong>
+        </div>
+        {Result.isFailure(parsed) ? (
+          <p className="instances-empty">Sites cannot be loaded while the workflow is invalid.</p>
+        ) : sites.length === 0 ? (
+          <p className="instances-empty">No rendered sites yet. Add a Generated site output.</p>
+        ) : (
+          <div className="instance-rows site-rows">
+            {sites.map(({ id, site }) => (
+              <button key={id} type="button" onClick={() => setSelectedId(id)}>
+                <i className="site-icon" aria-hidden="true">
+                  ↗
+                </i>
+                <span>
+                  <strong>{site.projectName}</strong>
+                  <small>{site.files.length} source files</small>
+                </span>
+                <b>{site.runtime}</b>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+      <aside className="instance-detail site-detail">
+        {selected === undefined ? (
+          <div className="sidebar-empty">
+            <strong>Select a site</strong>
+            <span>View its rendered output and source files.</span>
+          </div>
+        ) : (
+          <div className="site-detail__content">
+            <div className="site-detail__heading">
+              <span>Rendered site</span>
+              <h2>{selected.site.projectName}</h2>
+              <small>
+                {selected.site.runtime} · {selected.site.database}
+              </small>
+            </div>
+            <iframe
+              className="site-preview"
+              title={`${selected.site.projectName} preview`}
+              sandbox="allow-scripts"
+              srcDoc={renderSitePreview(selected.site)}
+            />
+            <div className="site-files">
+              <strong>Source files</strong>
+              <ul>
+                {selected.site.files.map(({ path }) => (
+                  <li key={path}>{path}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+      </aside>
+    </main>
+  );
+}
+
 /** Render the JSONC-backed workflow builder. */
 export function App() {
   const [source, setSource] = useState(INITIAL_WORKFLOW_SOURCE);
   const [showSource, setShowSource] = useState(false);
   const [persistenceState, setPersistenceState] = useState<PersistenceState>("loading");
   const [isHydrated, setIsHydrated] = useState(false);
-  const [page, setPage] = useState<"builder" | "instances">("builder");
+  const [page, setPage] = useState<"builder" | "instances" | "sites">("builder");
   const [triggerState, setTriggerState] = useState<"idle" | "starting" | "started" | "error">(
     "idle",
   );
@@ -752,6 +978,13 @@ export function App() {
             >
               Instances
             </button>
+            <button
+              className={page === "sites" ? "is-active" : ""}
+              type="button"
+              onClick={() => setPage("sites")}
+            >
+              Sites
+            </button>
           </nav>
         </div>
         {page === "builder" && (
@@ -776,6 +1009,8 @@ export function App() {
       </header>
       {page === "instances" ? (
         <InstancesPage />
+      ) : page === "sites" ? (
+        <SitesPage source={source} />
       ) : (
         <ReactFlowProvider>
           <WorkflowEditor

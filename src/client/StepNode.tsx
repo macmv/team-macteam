@@ -5,7 +5,7 @@ const NODE_MARKS = { trigger: "!", input: "↳", connector: "◇", output: "↗"
 
 type FlowNodeData = Record<string, unknown> & {
   readonly label: string;
-  readonly description: string;
+  readonly description?: string;
   readonly workflowNode: WorkflowNode;
 };
 
@@ -18,7 +18,11 @@ export function toFlowNode(node: WorkflowNode): FlowNode {
     id: node.id,
     type: node.type,
     position: node.position,
-    data: { label: node.data.label, description: node.data.description, workflowNode: node },
+    data: {
+      label: node.data.label,
+      ...(node.type === "connector" ? {} : { description: node.data.description }),
+      workflowNode: node,
+    },
   };
 }
 
@@ -40,7 +44,7 @@ export function fromFlowNode(node: FlowNode): WorkflowNode {
 function nodeDetail(node: WorkflowNode): string {
   switch (node.type) {
     case "trigger":
-      return "manual";
+      return node.data.trigger.type;
     case "input":
       return node.data.input.type;
     case "connector":
@@ -63,7 +67,7 @@ export function StepNode({ data, selected, type }: NodeProps<FlowNode>) {
           {type} · {nodeDetail(data.workflowNode)}
         </small>
         <strong>{data.label}</strong>
-        <span>{data.description}</span>
+        {data.description !== undefined && <span>{data.description}</span>}
       </span>
       <Handle type="source" position={Position.Bottom} />
     </article>

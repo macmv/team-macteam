@@ -70,9 +70,17 @@ export const EmailsOutput = Schema.Struct({
 export type EmailsOutput = typeof EmailsOutput.Type;
 
 /** Generated site output configuration. */
+export const SiteFile = Schema.Struct({ path: Schema.NonEmptyString, content: Schema.String });
+/** A source file stored in the generated site's Artifacts repository. */
+export type SiteFile = typeof SiteFile.Type;
+
+/** Generated site output configuration. */
 export const SiteOutput = Schema.Struct({
   type: Schema.tag("site"),
   projectName: Schema.NonEmptyString,
+  files: Schema.Array(SiteFile),
+  runtime: Schema.Literals(["sandbox", "container"]),
+  database: Schema.Literals(["durable-object", "d1"]),
   bindings: Schema.Array(SiteBinding),
 });
 /** Generated site output configuration. */
@@ -93,7 +101,39 @@ export const NodePosition = Schema.Struct({ x: Schema.Number, y: Schema.Number }
 /** Canvas coordinates persisted with a workflow node. */
 export type NodePosition = typeof NodePosition.Type;
 
-/** A manual trigger that starts the workflow with a JSON payload. */
+/** A manual trigger started on demand. */
+export const ManualTrigger = Schema.Struct({ type: Schema.tag("manual"), payload: Schema.String });
+/** A manual trigger started on demand. */
+export type ManualTrigger = typeof ManualTrigger.Type;
+
+/** A trigger started according to a cron schedule. */
+export const ScheduledTrigger = Schema.Struct({
+  type: Schema.tag("scheduled"),
+  cron: Schema.NonEmptyString,
+  payload: Schema.String,
+});
+/** A trigger started according to a cron schedule. */
+export type ScheduledTrigger = typeof ScheduledTrigger.Type;
+
+/** A trigger started when a named event occurs. */
+export const ReactiveTrigger = Schema.Struct({
+  type: Schema.tag("reactive"),
+  event: Schema.NonEmptyString,
+  payload: Schema.String,
+});
+/** A trigger started when a named event occurs. */
+export type ReactiveTrigger = typeof ReactiveTrigger.Type;
+
+/** Supported workflow trigger configurations. */
+export const TriggerConfiguration = Schema.Union([
+  ManualTrigger,
+  ScheduledTrigger,
+  ReactiveTrigger,
+]).pipe(Schema.toTaggedUnion("type"));
+/** Supported workflow trigger configurations. */
+export type TriggerConfiguration = typeof TriggerConfiguration.Type;
+
+/** A workflow trigger node. */
 export const TriggerNode = Schema.Struct({
   id: Schema.NonEmptyString,
   type: Schema.tag("trigger"),
@@ -101,10 +141,10 @@ export const TriggerNode = Schema.Struct({
   data: Schema.Struct({
     label: Schema.NonEmptyString,
     description: Schema.String,
-    payload: Schema.String,
+    trigger: TriggerConfiguration,
   }),
 });
-/** A manual trigger that starts the workflow with a JSON payload. */
+/** A workflow trigger node. */
 export type TriggerNode = typeof TriggerNode.Type;
 
 /** A workflow input node. */
@@ -128,7 +168,6 @@ export const ConnectorNode = Schema.Struct({
   position: NodePosition,
   data: Schema.Struct({
     label: Schema.NonEmptyString,
-    description: Schema.String,
     model: Schema.NonEmptyString,
     prompt: Schema.NonEmptyString,
     bindings: Schema.Array(ConnectorBinding),
