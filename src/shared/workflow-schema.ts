@@ -185,7 +185,6 @@ export const ConnectorNode = Schema.Struct({
     Schema.Struct({
       label: Schema.NonEmptyString,
       connectorType: Schema.tag("query-logs"),
-      prompt: Schema.NonEmptyString,
       bindings: Schema.Array(ConnectorBinding),
     }),
   ]).pipe(Schema.toTaggedUnion("connectorType")),

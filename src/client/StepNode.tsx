@@ -22,7 +22,9 @@ export function toFlowNode(node: WorkflowNode): FlowNode {
     data: {
       label: node.data.label,
       ...(node.type === "connector"
-        ? { description: node.data.prompt }
+        ? "prompt" in node.data
+          ? { description: node.data.prompt }
+          : {}
         : { description: node.data.description }),
       workflowNode: node,
     },

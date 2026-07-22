@@ -84,6 +84,7 @@ const DEFAULT_EDGE_OPTIONS = {
 } as const;
 
 const AI_MODELS = [
+  "@cf/openai/gpt-oss-120b",
   "@cf/zai-org/glm-4.7-flash",
   "@cf/meta/llama-4-scout-17b-16e-instruct",
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -173,6 +174,10 @@ function WorkflowEditor({
   const selectedModel =
     selectedNode !== undefined && "model" in selectedNode.data
       ? selectedNode.data.model
+      : undefined;
+  const selectedPrompt =
+    selectedNode !== undefined && "prompt" in selectedNode.data
+      ? selectedNode.data.prompt
       : undefined;
   const [flowNodes, setFlowNodes] = useState<Array<FlowNode>>(
     () => document?.nodes.map((node) => toFlowNode(node)) ?? [],
@@ -937,13 +942,15 @@ function WorkflowEditor({
                     />
                   </SettingField>
                 )}
-                <SettingField label="Prompt">
-                  <textarea
-                    rows={7}
-                    value={selectedNode.data.prompt}
-                    onChange={(event) => updateSelectedNode("prompt", event.target.value)}
-                  />
-                </SettingField>
+                {selectedPrompt !== undefined && (
+                  <SettingField label="Prompt">
+                    <textarea
+                      rows={7}
+                      value={selectedPrompt}
+                      onChange={(event) => updateSelectedNode("prompt", event.target.value)}
+                    />
+                  </SettingField>
+                )}
                 {selectedNode.type === "decider" && (
                   <SettingField label="Notes">
                     <textarea

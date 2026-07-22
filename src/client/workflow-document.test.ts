@@ -172,7 +172,7 @@ describe("workflow document", () => {
       data: { prompt: "Return a JSON object with a non-empty query field and no other text." },
     });
     expect(parsed.success.nodes.find(({ id }) => id === "connector-decide")).toMatchObject({
-      data: { model: "@cf/zai-org/glm-4.7-flash" },
+      data: { model: "@cf/openai/gpt-oss-120b" },
     });
   });
 });

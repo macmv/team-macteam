@@ -262,21 +262,22 @@ export function updateWorkflowNodeDetail(
       if (field === "connectorType" && value === "query-logs")
         return {
           ...node,
-          data: {
-            label: node.data.label,
-            connectorType: value,
-            prompt: node.data.prompt,
-            bindings: node.data.bindings,
-          },
+          data: { label: node.data.label, connectorType: value, bindings: node.data.bindings },
         };
       if (field === "connectorType" && value === "ai-transform")
         return {
           ...node,
-          data: { ...node.data, connectorType: value, model: "@cf/zai-org/glm-4.7-flash" },
+          data: {
+            ...node.data,
+            connectorType: value,
+            model: "@cf/zai-org/glm-4.7-flash",
+            prompt: "Summarize the supplied information.",
+          },
         };
       if (field === "model" && node.data.connectorType === "ai-transform")
         return { ...node, data: { ...node.data, model: String(value) } };
-      if (field === "prompt") return { ...node, data: { ...node.data, prompt: String(value) } };
+      if (field === "prompt" && node.data.connectorType === "ai-transform")
+        return { ...node, data: { ...node.data, prompt: String(value) } };
       return node;
     case "decider":
       if (field === "model") return { ...node, data: { ...node.data, model: String(value) } };
@@ -427,7 +428,7 @@ export function makeWorkflowNode(
         data: {
           label: "AI Decider",
           description: "Notes on how this decision should be made",
-          model: "@cf/zai-org/glm-4.7-flash",
+          model: "@cf/openai/gpt-oss-120b",
           prompt: "Choose the best next step from the available outputs.",
         },
       };
@@ -472,7 +473,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
       "data": {
         "label": "Decide what to do next",
         "description": "Send an email for routine updates; investigate with logs when something looks wrong.",
-        "model": "@cf/zai-org/glm-4.7-flash",
+        "model": "@cf/openai/gpt-oss-120b",
         "prompt": "Decide whether to send an email or investigate the issue using logs."
       }
     },
@@ -509,7 +510,6 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
       "data": {
         "label": "Query demo logs",
         "connectorType": "query-logs",
-        "prompt": "Read a JSON input containing a query and return matching logs.",
         "bindings": []
       }
     },
