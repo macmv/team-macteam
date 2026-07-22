@@ -8,18 +8,13 @@ import {
   Controls,
   MarkerType,
   Panel as ReactFlowPanel,
-  Position,
   ReactFlow,
   ReactFlowProvider,
-  StraightEdge,
-  useNodes,
   useReactFlow,
-  type EdgeProps,
   type EdgeChange,
   type NodeChange,
   type OnNodeDrag,
 } from "@xyflow/react";
-import { createSmartEdge } from "@tisoap/react-flow-smart-edge";
 import { Effect, Result } from "effect";
 import {
   useCallback,
@@ -73,131 +68,8 @@ const NODE_TYPES = {
   output: StepNode,
 } as const;
 
-const ObstacleAvoidingEdge = createSmartEdge("straight", { gridRatio: 10, nodePadding: 16 });
-
-function segmentIntersectsNode(
-  source: { readonly x: number; readonly y: number },
-  target: { readonly x: number; readonly y: number },
-  node: FlowNode,
-): boolean {
-  const width = node.measured?.width ?? node.width ?? 0;
-  const height = node.measured?.height ?? node.height ?? 0;
-  if (width === 0 || height === 0) return false;
-  const padding = 16;
-  const bounds = {
-    left: node.position.x - padding,
-    right: node.position.x + width + padding,
-    top: node.position.y - padding,
-    bottom: node.position.y + height + padding,
-  };
-  let entry = 0;
-  let exit = 1;
-
-  for (const [start, delta, minimum, maximum] of [
-    [source.x, target.x - source.x, bounds.left, bounds.right],
-    [source.y, target.y - source.y, bounds.top, bounds.bottom],
-  ] as const) {
-    if (delta === 0) {
-      if (start < minimum || start > maximum) return false;
-      continue;
-    }
-    const first = (minimum - start) / delta;
-    const second = (maximum - start) / delta;
-    entry = Math.max(entry, Math.min(first, second));
-    exit = Math.min(exit, Math.max(first, second));
-    if (entry > exit) return false;
-  }
-  return true;
-}
-
-function WorkflowCanvasEdge(props: EdgeProps) {
-  const nodes = useNodes<FlowNode>();
-  const sourceNode = nodes.find(({ id }) => id === props.source);
-  const targetNode = nodes.find(({ id }) => id === props.target);
-  const sourceWidth = sourceNode?.measured?.width ?? sourceNode?.width;
-  const sourceHeight = sourceNode?.measured?.height ?? sourceNode?.height;
-  const targetWidth = targetNode?.measured?.width ?? targetNode?.width;
-  const targetHeight = targetNode?.measured?.height ?? targetNode?.height;
-  let sourceX = props.sourceX;
-  let sourceY = props.sourceY;
-  let targetX = props.targetX;
-  let targetY = props.targetY;
-  let sourcePosition = props.sourcePosition;
-  let targetPosition = props.targetPosition;
-  if (
-    sourceNode !== undefined &&
-    targetNode !== undefined &&
-    sourceWidth !== undefined &&
-    sourceHeight !== undefined &&
-    targetWidth !== undefined &&
-    targetHeight !== undefined
-  ) {
-    const sourceCenter = {
-      x: sourceNode.position.x + sourceWidth / 2,
-      y: sourceNode.position.y + sourceHeight / 2,
-    };
-    const targetCenter = {
-      x: targetNode.position.x + targetWidth / 2,
-      y: targetNode.position.y + targetHeight / 2,
-    };
-    const horizontal =
-      Math.abs(targetCenter.x - sourceCenter.x) > Math.abs(targetCenter.y - sourceCenter.y) * 1.5;
-    if (horizontal) {
-      sourceY = sourceCenter.y;
-      targetY = targetCenter.y;
-      if (targetCenter.x > sourceCenter.x) {
-        sourceX = sourceNode.position.x + sourceWidth;
-        targetX = targetNode.position.x - 6;
-        sourcePosition = Position.Right;
-        targetPosition = Position.Left;
-      } else {
-        sourceX = sourceNode.position.x;
-        targetX = targetNode.position.x + targetWidth + 6;
-        sourcePosition = Position.Left;
-        targetPosition = Position.Right;
-      }
-    } else {
-      sourceX = sourceCenter.x;
-      targetX = targetCenter.x;
-      if (targetCenter.y > sourceCenter.y) {
-        sourceY = sourceNode.position.y + sourceHeight;
-        targetY = targetNode.position.y - 6;
-        sourcePosition = Position.Bottom;
-        targetPosition = Position.Top;
-      } else {
-        sourceY = sourceNode.position.y;
-        targetY = targetNode.position.y + targetHeight + 6;
-        sourcePosition = Position.Top;
-        targetPosition = Position.Bottom;
-      }
-    }
-  }
-  const endpoints = { sourceX, sourceY, targetX, targetY };
-  const blocked = nodes.some(
-    (node) =>
-      node.id !== props.source &&
-      node.id !== props.target &&
-      segmentIntersectsNode(
-        { x: endpoints.sourceX, y: endpoints.sourceY },
-        { x: endpoints.targetX, y: endpoints.targetY },
-        node,
-      ),
-  );
-  const edgeProps = { ...props, ...endpoints, sourcePosition, targetPosition };
-  return blocked ? (
-    <ObstacleAvoidingEdge
-      {...edgeProps}
-      data={edgeProps.data ?? {}}
-      type={edgeProps.type ?? "smart"}
-    />
-  ) : (
-    <StraightEdge {...edgeProps} />
-  );
-}
-
-const EDGE_TYPES = { smart: WorkflowCanvasEdge } as const;
 const DEFAULT_EDGE_OPTIONS = {
-  type: "smart",
+  type: "default",
   markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "#111111" },
 } as const;
 
@@ -258,6 +130,7 @@ function WorkflowEditor({
 }: WorkflowEditorProps) {
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string>();
   const [editingConnections, setEditingConnections] = useState(false);
   const [previewNodeId, setPreviewNodeId] = useState<string>();
   const [registryUpload, setRegistryUpload] = useState<"idle" | "uploading" | "uploaded" | "error">(
@@ -361,6 +234,7 @@ function WorkflowEditor({
         screenToFlowPosition({ x: event.clientX, y: event.clientY }),
       );
       updateDocument({ ...document, nodes: [...document.nodes, node] });
+      setSelectedEdgeId(undefined);
       setSelectedNodeId(id);
       setEditingConnections(true);
       onShowSourceChange(false);
@@ -400,8 +274,17 @@ function WorkflowEditor({
     setSelectedNodeId(undefined);
   }, [document, selectedNode, updateDocument]);
 
+  const deleteSelectedEdge = useCallback(() => {
+    if (document === undefined || selectedEdgeId === undefined) return;
+    updateDocument({
+      ...document,
+      edges: document.edges.filter(({ id }) => id !== selectedEdgeId),
+    });
+    setSelectedEdgeId(undefined);
+  }, [document, selectedEdgeId, updateDocument]);
+
   useEffect(() => {
-    if (selectedNodeId === undefined) return;
+    if (selectedNodeId === undefined && selectedEdgeId === undefined) return;
     const deleteOnKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Delete" && event.key !== "Backspace") return;
       const target = event.target;
@@ -411,11 +294,12 @@ function WorkflowEditor({
       )
         return;
       event.preventDefault();
-      deleteSelectedNode();
+      if (selectedEdgeId !== undefined) deleteSelectedEdge();
+      else deleteSelectedNode();
     };
     globalThis.document.addEventListener("keydown", deleteOnKeyDown);
     return () => globalThis.document.removeEventListener("keydown", deleteOnKeyDown);
-  }, [deleteSelectedNode, selectedNodeId]);
+  }, [deleteSelectedEdge, deleteSelectedNode, selectedEdgeId, selectedNodeId]);
 
   useEffect(() => {
     const historyOnKeyDown = (event: KeyboardEvent) => {
@@ -500,6 +384,10 @@ function WorkflowEditor({
           },
         ]
       : [...(document?.edges ?? [])];
+  const renderedEdges = canvasEdges.map((edge) => ({
+    ...edge,
+    selected: edge.id === selectedEdgeId,
+  }));
 
   return (
     <div className="builder">
@@ -550,10 +438,9 @@ function WorkflowEditor({
           <ReactFlow<FlowNode, WorkflowEdge>
             className={editingConnections ? "is-picking-connection" : undefined}
             nodes={flowNodes}
-            edges={canvasEdges}
+            edges={renderedEdges}
             nodeTypes={NODE_TYPES}
             deleteKeyCode={null}
-            edgeTypes={EDGE_TYPES}
             defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
             onNodesChange={onNodesChange}
             onNodeDragStop={onNodeDragStop}
@@ -572,6 +459,7 @@ function WorkflowEditor({
                 pickConnection(node.id);
                 return;
               }
+              setSelectedEdgeId(undefined);
               setSelectedNodeId(node.id);
               setEditingConnections(false);
               setPreviewNodeId(undefined);
@@ -579,11 +467,25 @@ function WorkflowEditor({
             }}
             onNodeContextMenu={(event, node) => {
               event.preventDefault();
+              setSelectedEdgeId(undefined);
               setSelectedNodeId(node.id);
               setPreviewNodeId(undefined);
               setEditingConnections(true);
               onShowAssistantChange(false);
               onShowSourceChange(false);
+            }}
+            onEdgeClick={(_event, edge) => {
+              if (edge.id === "connection-preview") return;
+              setSelectedNodeId(undefined);
+              setSelectedEdgeId(edge.id);
+              setEditingConnections(false);
+              setPreviewNodeId(undefined);
+            }}
+            onPaneClick={() => {
+              setSelectedNodeId(undefined);
+              setSelectedEdgeId(undefined);
+              setEditingConnections(false);
+              setPreviewNodeId(undefined);
             }}
             onNodeMouseEnter={(_event, node) => {
               if (editingConnections && node.id !== selectedNodeId) setPreviewNodeId(node.id);
