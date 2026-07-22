@@ -109,52 +109,6 @@ export const NodePosition = Schema.Struct({ x: Schema.Number, y: Schema.Number }
 /** Canvas coordinates persisted with a workflow node. */
 export type NodePosition = typeof NodePosition.Type;
 
-/** A manual trigger started on demand. */
-export const ManualTrigger = Schema.Struct({ type: Schema.tag("manual"), payload: Schema.String });
-/** A manual trigger started on demand. */
-export type ManualTrigger = typeof ManualTrigger.Type;
-
-/** A trigger started according to a cron schedule. */
-export const ScheduledTrigger = Schema.Struct({
-  type: Schema.tag("scheduled"),
-  cron: Schema.NonEmptyString,
-  payload: Schema.String,
-});
-/** A trigger started according to a cron schedule. */
-export type ScheduledTrigger = typeof ScheduledTrigger.Type;
-
-/** A trigger started when a named event occurs. */
-export const ReactiveTrigger = Schema.Struct({
-  type: Schema.tag("reactive"),
-  event: Schema.NonEmptyString,
-  payload: Schema.String,
-});
-/** A trigger started when a named event occurs. */
-export type ReactiveTrigger = typeof ReactiveTrigger.Type;
-
-/** Supported workflow trigger configurations. */
-export const TriggerConfiguration = Schema.Union([
-  ManualTrigger,
-  ScheduledTrigger,
-  ReactiveTrigger,
-]).pipe(Schema.toTaggedUnion("type"));
-/** Supported workflow trigger configurations. */
-export type TriggerConfiguration = typeof TriggerConfiguration.Type;
-
-/** A workflow trigger node. */
-export const TriggerNode = Schema.Struct({
-  id: Schema.NonEmptyString,
-  type: Schema.tag("trigger"),
-  position: NodePosition,
-  data: Schema.Struct({
-    label: Schema.NonEmptyString,
-    description: Schema.String,
-    trigger: TriggerConfiguration,
-  }),
-});
-/** A workflow trigger node. */
-export type TriggerNode = typeof TriggerNode.Type;
-
 /** A workflow input node. */
 export const InputNode = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -223,7 +177,6 @@ export type OutputNode = typeof OutputNode.Type;
 
 /** Any node accepted by the workflow document. */
 export const WorkflowNode = Schema.Union([
-  TriggerNode,
   InputNode,
   ConnectorNode,
   DeciderNode,

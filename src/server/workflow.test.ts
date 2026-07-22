@@ -131,50 +131,6 @@ const document: WorkflowDocument = {
 afterEach(() => vi.restoreAllMocks());
 
 describe("WorkflowRunner", () => {
-  it("passes the request payload from a trigger to downstream nodes", async () => {
-    const triggerDocument: WorkflowDocument = {
-      schemaVersion: 1,
-      name: "Triggered output",
-      nodes: [
-        {
-          id: "trigger",
-          type: "trigger",
-          position: { x: 0, y: 0 },
-          data: { label: "Manual", description: "", trigger: { type: "manual", payload: "{}" } },
-        },
-        {
-          id: "output",
-          type: "output",
-          position: { x: 100, y: 0 },
-          data: { label: "Output", description: "", output: { type: "text", format: "markdown" } },
-        },
-      ],
-      edges: [{ id: "trigger-output", source: "trigger", target: "output" }],
-    };
-    const env = {} as Env;
-    const step = {
-      do: (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
-    } as unknown as WorkflowStep;
-    const event: WorkflowEvent<WorkflowRequest> = {
-      payload: {
-        browserSessionId: "browser-id",
-        source: JSON.stringify(triggerDocument),
-        payload: { requestedBy: "Byron" },
-      },
-      timestamp: new Date(),
-      instanceId: "instance-id",
-      workflowName: "workflow-runner",
-    };
-
-    const result = await new WorkflowRunner({} as ExecutionContext, env).run(event, step);
-
-    expect(result).toEqual({
-      browserSessionId: "browser-id",
-      workflowName: "Triggered output",
-      outputs: { output: '{\n  "requestedBy": "Byron"\n}' },
-    });
-  });
-
   it("executes every action declared by the workflow schema", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = new URL(
@@ -207,7 +163,7 @@ describe("WorkflowRunner", () => {
     const step = { do: stepDo } as unknown as WorkflowStep;
     const source = JSON.stringify(document);
     const event: WorkflowEvent<WorkflowRequest> = {
-      payload: { browserSessionId: "browser-id", source, payload: { requestedBy: "Byron" } },
+      payload: { browserSessionId: "browser-id", source },
       timestamp: new Date(),
       instanceId: "instance-id",
       workflowName: "workflow-runner",
@@ -336,11 +292,7 @@ describe("WorkflowRunner", () => {
 
     const result = await runner.run(
       {
-        payload: {
-          browserSessionId: "browser-id",
-          source: JSON.stringify(cyclicDocument),
-          payload: null,
-        },
+        payload: { browserSessionId: "browser-id", source: JSON.stringify(cyclicDocument) },
         timestamp: new Date(),
         instanceId: "instance-id",
         workflowName: "workflow-runner",
@@ -451,11 +403,7 @@ describe("WorkflowRunner", () => {
     await expect(
       new WorkflowRunner({} as ExecutionContext, env).run(
         {
-          payload: {
-            browserSessionId: "browser-id",
-            source: JSON.stringify(invalidDocument),
-            payload: null,
-          },
+          payload: { browserSessionId: "browser-id", source: JSON.stringify(invalidDocument) },
           timestamp: new Date(),
           instanceId: "instance-id",
           workflowName: "workflow-runner",
@@ -505,11 +453,7 @@ describe("WorkflowRunner", () => {
     await expect(
       new WorkflowRunner({} as ExecutionContext, env).run(
         {
-          payload: {
-            browserSessionId: "browser-id",
-            source: JSON.stringify(decisionDocument),
-            payload: null,
-          },
+          payload: { browserSessionId: "browser-id", source: JSON.stringify(decisionDocument) },
           timestamp: new Date(),
           instanceId: "instance-id",
           workflowName: "workflow-runner",
@@ -521,6 +465,74 @@ describe("WorkflowRunner", () => {
       "@cf/test/model",
       expect.objectContaining({ max_tokens: 1_024, reasoning_effort: "low" }),
     );
+  });
+
+  it("reads the final JSON object after reasoning-model output", async () => {
+    const decisionDocument: WorkflowDocument = {
+      schemaVersion: 1,
+      name: "Reasoning decision",
+      nodes: [
+        {
+          id: "decide",
+          type: "decider",
+          position: { x: 0, y: 0 },
+          data: { label: "Choose", description: "", model: "@cf/test/model", prompt: "Choose." },
+        },
+        {
+          id: "connector-kimi",
+          type: "output",
+          position: { x: 100, y: 0 },
+          data: {
+            label: "Investigate",
+            description: "",
+            output: { type: "text", format: "markdown" },
+          },
+        },
+      ],
+      edges: [{ id: "choice", source: "decide", target: "connector-kimi" }],
+    };
+    const logs: Array<{ logs?: ReadonlyArray<{ type: string; content?: string }> }> = [];
+    const env = {
+      AI: {
+        run: vi
+          .fn()
+          .mockResolvedValue({
+            response:
+              'The issue needs investigation, so choose connector-kimi.assistantfinal{"nextInstanceId":"connector-kimi"}',
+          }),
+      },
+      BROWSER_SESSION: {
+        idFromName: vi.fn().mockReturnValue("object-id"),
+        get: vi.fn().mockReturnValue({
+          fetch: vi.fn(async (request: Request) => {
+            logs.push(await request.json());
+            return new Response(null, { status: 204 });
+          }),
+        }),
+      },
+    } as unknown as Env;
+    const step = {
+      do: async (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
+    } as unknown as WorkflowStep;
+
+    await expect(
+      new WorkflowRunner({} as ExecutionContext, env).run(
+        {
+          payload: { browserSessionId: "browser-id", source: JSON.stringify(decisionDocument) },
+          timestamp: new Date(),
+          instanceId: "instance-id",
+          workflowName: "workflow-runner",
+        },
+        step,
+      ),
+    ).resolves.toMatchObject({ outputs: { "connector-kimi": expect.anything() } });
+    const completed = logs.findLast(({ logs: actionLogs }) => actionLogs !== undefined);
+    expect(completed?.logs).toContainEqual({
+      type: "ai-chat",
+      role: "assistant",
+      content:
+        'The issue needs investigation, so choose connector-kimi.assistantfinal{"nextInstanceId":"connector-kimi"}',
+    });
   });
 
   it("fails when a decider returns an instance ID that is not an outgoing choice", async () => {
@@ -554,11 +566,7 @@ describe("WorkflowRunner", () => {
     await expect(
       runner.run(
         {
-          payload: {
-            browserSessionId: "browser-id",
-            source: JSON.stringify(invalidDocument),
-            payload: null,
-          },
+          payload: { browserSessionId: "browser-id", source: JSON.stringify(invalidDocument) },
           timestamp: new Date(),
           instanceId: "instance-id",
           workflowName: "workflow-runner",

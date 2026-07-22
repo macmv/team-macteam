@@ -30,11 +30,7 @@ export type JsonValue =
   | { [key: string]: JsonValue };
 
 /** The persisted source is passed by value so a run cannot change underneath an instance. */
-export type WorkflowRequest = {
-  readonly browserSessionId: string;
-  readonly source: string;
-  readonly payload: JsonValue;
-};
+export type WorkflowRequest = { readonly browserSessionId: string; readonly source: string };
 
 type NodeResults = Record<string, JsonValue>;
 type EmitLog = (log: WorkflowActionLog) => void;
@@ -110,6 +106,26 @@ function aiResponseContent(response: unknown): unknown {
     }
   }
   return response;
+}
+
+function parseDecisionBody(body: unknown): unknown {
+  if (typeof body !== "string") return body;
+  try {
+    return JSON.parse(body) as unknown;
+  } catch {
+    // Some reasoning models prepend analysis and an `assistantfinal` marker even
+    // when instructed to emit JSON only. Walk backward through object starts so
+    // the final valid JSON object can still be validated by the caller.
+    for (let index = body.lastIndexOf("{"); index >= 0; index = body.lastIndexOf("{", index - 1)) {
+      const candidate = body.slice(index).trim();
+      try {
+        return JSON.parse(candidate) as unknown;
+      } catch {
+        // Continue looking for an earlier object boundary.
+      }
+    }
+    throw new Error("Invalid JSON decision");
+  }
 }
 
 function apiEndpoint(base: URL, path: string): URL {
@@ -372,7 +388,7 @@ Your entire response must be a single valid JSON object using exactly this shape
 
   let decision: unknown;
   try {
-    decision = typeof body === "string" ? JSON.parse(body) : body;
+    decision = parseDecisionBody(body);
   } catch {
     throw new Error(`Decider ${node.id} did not return valid JSON`);
   }
@@ -628,9 +644,6 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
             });
             let result: JsonValue = null;
             switch (node.type) {
-              case "trigger":
-                result = event.payload.payload;
-                break;
               case "input":
                 result = await runInput(node, this.env);
                 break;

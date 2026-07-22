@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ConnectorNode, OutputNode, TriggerNode } from "../shared/workflow-schema.ts";
+import type { ConnectorNode, OutputNode } from "../shared/workflow-schema.ts";
 import { updateWorkflowNodeDetail, updateWorkflowNodeText } from "../shared/workflow-document.ts";
 
 function siteOutputNode(): OutputNode {
@@ -120,18 +120,6 @@ describe("updateWorkflowNodeDetail", () => {
     expect(updated).toMatchObject({ data: { label: "Weekly status", output: { type: "emails" } } });
   });
 
-  it("switches a trigger to a scheduled configuration", () => {
-    const node: TriggerNode = {
-      id: "trigger",
-      type: "trigger",
-      position: { x: 0, y: 0 },
-      data: { label: "Trigger", description: "", trigger: { type: "manual", payload: "{}" } },
-    };
-
-    const updated = updateWorkflowNodeDetail(node, "triggerType", "scheduled");
-
-    expect(updated).toMatchObject({ data: { trigger: { type: "scheduled", cron: "0 9 * * 1" } } });
-  });
 });
 
 describe("updateWorkflowNodeText", () => {

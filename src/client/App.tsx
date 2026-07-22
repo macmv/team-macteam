@@ -53,7 +53,6 @@ const PALETTE: ReadonlyArray<{
   readonly mark: string;
   readonly description?: string;
 }> = [
-  { type: "trigger", label: "Trigger", mark: "!", description: "Start the workflow manually" },
   { type: "input", label: "Input", mark: "↳", description: "Import source data" },
   {
     type: "connector",
@@ -66,7 +65,6 @@ const PALETTE: ReadonlyArray<{
 ];
 
 const NODE_TYPES = {
-  trigger: StepNode,
   input: StepNode,
   connector: StepNode,
   decider: StepNode,
@@ -102,7 +100,6 @@ function isWorkflowNodeType(value: string): value is WorkflowNode["type"] {
 
 function getNodeEditorDescription(node: WorkflowNode): string {
   switch (node.type) {
-    case "trigger":
     case "output":
       return node.data.description;
     case "input":
@@ -125,8 +122,6 @@ type WorkflowEditorProps = {
   readonly onRedo: () => void;
   readonly showSource: boolean;
   readonly onShowSourceChange: (showSource: boolean) => void;
-  readonly onTrigger: (payload: string) => Promise<void>;
-  readonly triggerState: "idle" | "starting" | "started" | "error";
   readonly showAssistant: boolean;
   readonly onShowAssistantChange: (showAssistant: boolean) => void;
   readonly turnstileSiteKey: string | undefined;
@@ -143,8 +138,6 @@ function WorkflowEditor({
   onRedo,
   showSource,
   onShowSourceChange,
-  onTrigger,
-  triggerState,
   showAssistant,
   onShowAssistantChange,
   turnstileSiteKey,
@@ -555,8 +548,7 @@ function WorkflowEditor({
 
   return (
     <div className="builder">
-      {/* Invisible Turnstile challenge for the whole editor session; it runs
-          once here instead of remounting each time a trigger step is edited. */}
+      {/* Invisible Turnstile challenge for the whole editor session. */}
       <TurnstileWidget
         siteKey={turnstileSiteKey}
         onToken={onTurnstileToken}
@@ -777,8 +769,7 @@ function WorkflowEditor({
               <h2>{selectedNode.data.label}</h2>
               <p>{getNodeEditorDescription(selectedNode)}</p>
             </div>
-            {selectedNode.type !== "trigger" && (
-              <section className="connection-settings">
+            <section className="connection-settings">
                 <button
                   className="settings-action"
                   type="button"
@@ -813,8 +804,7 @@ function WorkflowEditor({
                       })}
                   </div>
                 )}
-              </section>
-            )}
+            </section>
             <SettingField label="Name">
               <input
                 value={selectedNode.data.label}
@@ -829,58 +819,6 @@ function WorkflowEditor({
                   onChange={(event) => updateSelectedNode("description", event.target.value)}
                 />
               </SettingField>
-            )}
-            {selectedNode.type === "trigger" && (
-              <>
-                <SettingField label="Trigger type">
-                  <SettingDropdown
-                    value={selectedNode.data.trigger.type}
-                    options={[
-                      { value: "manual", label: "Manual" },
-                      { value: "scheduled", label: "Scheduled" },
-                      { value: "reactive", label: "Reactive" },
-                    ]}
-                    onChange={(value) => updateSelectedNode("triggerType", value)}
-                  />
-                </SettingField>
-                {selectedNode.data.trigger.type === "scheduled" && (
-                  <SettingField label="Cron schedule">
-                    <input
-                      value={selectedNode.data.trigger.cron}
-                      onChange={(event) => updateSelectedNode("cron", event.target.value)}
-                    />
-                  </SettingField>
-                )}
-                {selectedNode.data.trigger.type === "reactive" && (
-                  <SettingField label="Event name">
-                    <input
-                      value={selectedNode.data.trigger.event}
-                      onChange={(event) => updateSelectedNode("event", event.target.value)}
-                    />
-                  </SettingField>
-                )}
-                <SettingField label="JSON payload">
-                  <textarea
-                    rows={7}
-                    value={selectedNode.data.trigger.payload}
-                    onChange={(event) => updateSelectedNode("payload", event.target.value)}
-                  />
-                </SettingField>
-                <button
-                  className={`run-button run-button--${triggerState}`}
-                  type="button"
-                  disabled={triggerState === "starting"}
-                  onClick={() => void onTrigger(selectedNode.data.trigger.payload)}
-                >
-                  {triggerState === "starting"
-                    ? "Starting…"
-                    : triggerState === "started"
-                      ? "Workflow started"
-                      : triggerState === "error"
-                        ? "Invalid payload or start failed"
-                        : "Run workflow"}
-                </button>
-              </>
             )}
             {selectedNode.type === "input" && (
               <SettingField label="Input type">
@@ -1159,7 +1097,7 @@ function SettingDropdown({
   return (
     <div className="settings-dropdown" ref={ref}>
       <button
-        className="settings-dropdown__trigger"
+        className="settings-dropdown__button"
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -1295,7 +1233,7 @@ function InstancesPage() {
           <p className="instances-empty">Instances could not be loaded.</p>
         ) : instances.length === 0 ? (
           <p className="instances-empty">
-            No workflow instances yet. Use a Trigger block to start one.
+            No workflow instances yet. Run the workflow to start one.
           </p>
         ) : (
           <div className="instance-rows">
@@ -1714,12 +1652,11 @@ export function App() {
   const [page, setPage] = useState<Page>(() =>
     typeof window === "undefined" ? "builder" : pageFromPath(window.location.pathname),
   );
-  const [triggerState, setTriggerState] = useState<"idle" | "starting" | "started" | "error">(
+  const [runState, setRunState] = useState<"idle" | "starting" | "started" | "error">(
     "idle",
   );
   const hasLocalChanges = useRef(false);
   const source = history.present;
-
   const setSource = useCallback((nextSource: string, group?: string) => {
     hasLocalChanges.current = true;
     dispatchHistory({ type: "commit", source: nextSource, group, at: Date.now() });
@@ -1748,32 +1685,24 @@ export function App() {
     void fetchTurnstileSiteKey().then((key) => setTurnstileSiteKey(key));
   }, []);
 
-  const triggerWorkflow = useCallback(
-    async (payloadSource: string) => {
-      setTriggerState("starting");
-      try {
-        const payload: unknown = JSON.parse(payloadSource);
-        await Effect.runPromise(saveBrowserWorkflow(source));
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        const token = turnstileTokenRef.current;
-        if (token) headers["cf-turnstile-response"] = token;
-        const response = await fetch("/api/workflows", {
-          method: "POST",
-          headers,
-          body: JSON.stringify(payload),
-        });
-        if (!response.ok) throw new Error("Workflow did not start");
-        setTriggerState("started");
-        window.setTimeout(() => setTriggerState("idle"), 2_000);
-      } catch {
-        setTriggerState("error");
-      } finally {
-        // Turnstile tokens are single-use; request a fresh challenge after a run.
-        setTurnstileResetNonce((nonce) => nonce + 1);
-      }
-    },
-    [source],
-  );
+  const runWorkflow = useCallback(async () => {
+    setRunState("starting");
+    try {
+      await Effect.runPromise(saveBrowserWorkflow(source));
+      const headers: Record<string, string> = {};
+      const token = turnstileTokenRef.current;
+      if (token) headers["cf-turnstile-response"] = token;
+      const response = await fetch("/api/workflows", { method: "POST", headers });
+      if (!response.ok) throw new Error("Workflow did not start");
+      setRunState("started");
+      window.setTimeout(() => setRunState("idle"), 2_000);
+    } catch {
+      setRunState("error");
+    } finally {
+      // Turnstile tokens are single-use; request a fresh challenge after a run.
+      setTurnstileResetNonce((nonce) => nonce + 1);
+    }
+  }, [source]);
 
   useEffect(() => {
     let active = true;
@@ -1856,6 +1785,20 @@ export function App() {
                     : "Saved for this browser"}
             </span>
             <button
+              className="topbar__run"
+              type="button"
+              disabled={runState === "starting"}
+              onClick={() => void runWorkflow()}
+            >
+              {runState === "starting"
+                ? "Starting…"
+                : runState === "started"
+                  ? "Started"
+                  : runState === "error"
+                    ? "Start failed"
+                    : "Run"}
+            </button>
+            <button
               className="has-tooltip"
               aria-describedby="topbar-hint-source"
               type="button"
@@ -1900,8 +1843,6 @@ export function App() {
             onRedo={() => dispatchHistory({ type: "redo" })}
             showSource={showSource}
             onShowSourceChange={setShowSource}
-            onTrigger={triggerWorkflow}
-            triggerState={triggerState}
             showAssistant={showAssistant}
             onShowAssistantChange={setShowAssistant}
             turnstileSiteKey={turnstileSiteKey}

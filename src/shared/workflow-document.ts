@@ -176,8 +176,6 @@ export function updateWorkflowNodeText(
   value: string,
 ): WorkflowNode {
   switch (node.type) {
-    case "trigger":
-      return { ...node, data: { ...node.data, [field]: value } };
     case "input":
       return { ...node, data: { ...node.data, [field]: value } };
     case "connector":
@@ -196,32 +194,6 @@ export function updateWorkflowNodeDetail(
   value: string | boolean,
 ): WorkflowNode {
   switch (node.type) {
-    case "trigger":
-      if (field === "triggerType") {
-        const trigger =
-          value === "scheduled"
-            ? { type: "scheduled" as const, cron: "0 9 * * 1", payload: "{}" }
-            : value === "reactive"
-              ? { type: "reactive" as const, event: "issue.updated", payload: "{}" }
-              : { type: "manual" as const, payload: "{}" };
-        return { ...node, data: { ...node.data, trigger } };
-      }
-      if (field === "payload")
-        return {
-          ...node,
-          data: { ...node.data, trigger: { ...node.data.trigger, payload: String(value) } },
-        };
-      if (field === "cron" && node.data.trigger.type === "scheduled")
-        return {
-          ...node,
-          data: { ...node.data, trigger: { ...node.data.trigger, cron: String(value) } },
-        };
-      if (field === "event" && node.data.trigger.type === "reactive")
-        return {
-          ...node,
-          data: { ...node.data, trigger: { ...node.data.trigger, event: String(value) } },
-        };
-      return node;
     case "input":
       if (field === "inputType") {
         const input =
@@ -385,17 +357,6 @@ export function makeWorkflowNode(
   position: WorkflowNode["position"],
 ): WorkflowNode {
   switch (type) {
-    case "trigger":
-      return {
-        id,
-        type,
-        position,
-        data: {
-          label: "Manual trigger",
-          description: "Start this workflow on demand",
-          trigger: { type: "manual", payload: "{}" },
-        },
-      };
     case "input":
       return {
         id,

@@ -119,6 +119,16 @@ button {
   color: #ffffff;
 }
 
+.topbar .topbar__run {
+  background: #111111;
+  color: #ffffff;
+}
+
+.topbar .topbar__run:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
 .has-tooltip {
   position: relative;
 }
@@ -1069,7 +1079,7 @@ button {
   min-width: 0;
 }
 
-.settings-dropdown__trigger {
+.settings-dropdown__button {
   display: flex;
   width: 100%;
   align-items: center;
@@ -1082,7 +1092,7 @@ button {
   text-align: left;
 }
 
-.settings-dropdown__trigger > span:first-child {
+.settings-dropdown__button > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1643,7 +1653,7 @@ button {
 .source__upload-button,
 .history-controls button,
 .palette-item,
-.settings-dropdown__trigger,
+.settings-dropdown__button,
 .instance-rows button,
 .connection-picker button,
 .site-files li button {

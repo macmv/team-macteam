@@ -104,23 +104,6 @@ describe("workflow document", () => {
     expect(Result.isSuccess(result)).toBe(true);
   });
 
-  it.each([
-    { type: "manual", payload: "{}" },
-    { type: "scheduled", cron: "0 9 * * 1", payload: "{}" },
-    { type: "reactive", event: "issue.updated", payload: "{}" },
-  ])("accepts the $type trigger configuration", (trigger) => {
-    const result = parseWorkflowDocument(
-      workflowWithNode({
-        id: "trigger",
-        type: "trigger",
-        position: { x: 0, y: 0 },
-        data: { label: "Trigger", description: "", trigger },
-      }),
-    );
-
-    expect(Result.isSuccess(result)).toBe(true);
-  });
-
   it("backfills an empty description for legacy decider nodes", () => {
     const result = parseWorkflowDocument(
       workflowWithNode({

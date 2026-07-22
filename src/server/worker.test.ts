@@ -144,22 +144,10 @@ describe("worker", () => {
       params: {
         browserSessionId: browserId,
         source: INITIAL_WORKFLOW_SOURCE,
-        payload: { reportDate: "2026-07-22" },
       },
     });
     expect(idFromName).toHaveBeenCalledWith(`v1:${browserId}`);
     expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ method: "GET" }));
-  });
-
-  it("rejects an invalid trigger payload", async () => {
-    const { env, create } = createEnv();
-    const response = await worker.fetch(
-      new Request("https://example.com/api/workflows", { method: "POST", body: "{" }),
-      env,
-    );
-
-    expect(response.status).toBe(400);
-    expect(create).not.toHaveBeenCalled();
   });
 
   it("rejects a run when the browser has no saved workflow", async () => {

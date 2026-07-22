@@ -18,7 +18,7 @@ const ASSISTANT_HISTORY_KEY = "assistantHistory";
 const MAX_SAVED_CHAT_MESSAGES = 50;
 
 export { WorkflowRunner } from "./workflow.ts";
-import type { JsonValue, WorkflowRequest } from "./workflow.ts";
+import type { WorkflowRequest } from "./workflow.ts";
 
 type AssetsBinding = { fetch(request: Request): Promise<Response> };
 type BrowserSessionNamespace = DurableObjectNamespace;
@@ -122,21 +122,16 @@ The root object must be exactly:
 Every node has { "id": "non-empty unique string", "type": one of the types below, "position": { "x": number, "y": number }, "data": data for that type }.
 
 ALL SUPPORTED NODE TYPES AND CONFIGURATION OPTIONS:
-1. trigger data: { "label": "non-empty string", "description": "string", "trigger": triggerConfig }
-   triggerConfig is exactly one of:
-   - { "type": "manual", "payload": "string containing the payload template" }
-   - { "type": "scheduled", "cron": "non-empty cron string", "payload": "string containing the payload template" }
-   - { "type": "reactive", "event": "non-empty event name", "payload": "string containing the payload template" }
-2. input data: { "label": "non-empty string", "description": "string", "input": inputConfig }
+1. input data: { "label": "non-empty string", "description": "string", "input": inputConfig }
    inputConfig is exactly one of:
    - { "type": "jira", "url": "valid absolute URL", "jql": "non-empty JQL string" }
    - { "type": "workers-observability", "url": "valid absolute URL", "accountId": "non-empty string", "query": "non-empty query string" }
-3. connector data is exactly one of:
+2. connector data is exactly one of:
    - { "label": "non-empty string", "connectorType": "ai-transform", "model": "non-empty model name", "prompt": "non-empty string", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id", "selector": "string" }, ...] }
    - { "label": "non-empty string", "connectorType": "query-logs", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id", "selector": "string" }, ...] }
    A query-logs connector accepts JSON shaped { "query": "non-empty string" } and returns a JSON list of demo logs.
-4. decider data: { "label": "non-empty string", "description": "string", "model": "non-empty model name", "prompt": "non-empty string" }
-5. output data: { "label": "non-empty string", "description": "string", "output": outputConfig }
+3. decider data: { "label": "non-empty string", "description": "string", "model": "non-empty model name", "prompt": "non-empty string" }
+4. output data: { "label": "non-empty string", "description": "string", "output": outputConfig }
    outputConfig is exactly one of:
    - { "type": "text", "format": "markdown" }
    - { "type": "csv", "delimiter": "non-empty string", "includeHeaders": boolean }
@@ -154,7 +149,7 @@ function assistantSystemPrompt(
     validationError === undefined
       ? ""
       : `\n\nTHE CURRENT WORKFLOW IS INVALID. Repair it while applying the user's request. The response must be a complete valid workflow.\nVALIDATION ERROR:\n${validationError}`;
-  const context = `This product is a visual Cloudflare workflow builder. Its canvas is backed by a versioned JSON/JSONC document. It supports manual, scheduled, and reactive triggers; Jira and Workers Observability inputs; Workers AI connector and decider nodes; and text, CSV, email, and generated-site outputs.\n\nCURRENT WORKFLOW${validationError === undefined ? "" : " (RAW INVALID JSONC)"}:\n${typeof workflow === "string" ? workflow : JSON.stringify(workflow, null, 2)}${invalidWorkflowInstruction}`;
+  const context = `This product is a visual Cloudflare workflow builder. Its canvas is backed by a versioned JSON/JSONC document. It supports Jira and Workers Observability inputs; Workers AI connector and decider nodes; and text, CSV, email, and generated-site outputs.\n\nCURRENT WORKFLOW${validationError === undefined ? "" : " (RAW INVALID JSONC)"}:\n${typeof workflow === "string" ? workflow : JSON.stringify(workflow, null, 2)}${invalidWorkflowInstruction}`;
   if (mode === "text") {
     return `You are the knowledgeable text assistant inside this workflow builder. Answer the user's questions clearly using the product context and current workflow below. Explain possible edits, but do not claim to apply changes and do not generate a replacement workflow unless explicitly asked to show an example. Respond ONLY with JSON shaped {"message":"your answer"}; never include source.\n\n${context}`;
   }
@@ -421,15 +416,6 @@ async function startWorkflow(request: Request, env: Env): Promise<Response> {
     return Response.json({ error: "Turnstile verification failed" }, { status: 403 });
   }
 
-  let payload: JsonValue = null;
-  const requestBody = await request.text();
-  if (requestBody !== "") {
-    try {
-      payload = JSON.parse(requestBody) as JsonValue;
-    } catch {
-      return Response.json({ error: "Request body must be valid JSON" }, { status: 400 });
-    }
-  }
   const existingBrowserId = readCookie(request, BROWSER_COOKIE);
   const browserSessionId = existingBrowserId ?? crypto.randomUUID();
   const sessionId = env.BROWSER_SESSION.idFromName(`v1:${browserSessionId}`);
@@ -447,7 +433,7 @@ async function startWorkflow(request: Request, env: Env): Promise<Response> {
 
   const instance = await env.WORKFLOW.create({
     id: crypto.randomUUID(),
-    params: { browserSessionId, source: decoded.success.source, payload },
+    params: { browserSessionId, source: decoded.success.source },
   });
   await env.BROWSER_SESSION.get(sessionId).fetch(
     new Request("https://browser-session/instances", {
