@@ -4,12 +4,14 @@ import { parseWorkflowDocument } from "../shared/workflow-document.ts";
 
 const BROWSER_COOKIE = "__Host-team_browser";
 const WORKFLOW_SOURCE_KEY = "workflowSource";
+const WORKFLOW_INSTANCES_KEY = "workflowInstances";
 
 export { WorkflowRunner } from "./workflow.ts";
 import type { WorkflowRequest } from "./workflow.ts";
 
 type AssetsBinding = { fetch(request: Request): Promise<Response> };
 type BrowserSessionNamespace = DurableObjectNamespace;
+type WorkflowInstanceRecord = { readonly id: string; readonly createdAt: string };
 
 export type Env = {
   readonly ASSETS: AssetsBinding;
@@ -66,11 +68,47 @@ async function startWorkflow(request: Request, env: Env): Promise<Response> {
     id: crypto.randomUUID(),
     params: { browserSessionId, source: decoded.success.source },
   });
+  const sessionId = env.BROWSER_SESSION.idFromName(`v1:${browserSessionId}`);
+  await env.BROWSER_SESSION.get(sessionId).fetch(
+    new Request("https://browser-session/instances", {
+      method: "POST",
+      body: JSON.stringify({ id: instance.id, createdAt: new Date().toISOString() }),
+    }),
+  );
   const headers = new Headers({ "Content-Type": "application/json" });
   if (existingBrowserId === undefined)
     headers.append("Set-Cookie", browserCookie(browserSessionId));
 
   return new Response(JSON.stringify({ instanceId: instance.id }), { status: 202, headers });
+}
+
+async function workflowInstances(
+  request: Request,
+  env: Env,
+  instanceId?: string,
+): Promise<Response> {
+  const browserId = readCookie(request, BROWSER_COOKIE);
+  if (browserId === undefined)
+    return Response.json(instanceId === undefined ? [] : { error: "Instance not found" }, {
+      status: instanceId === undefined ? 200 : 404,
+    });
+  const sessionObjectId = env.BROWSER_SESSION.idFromName(`v1:${browserId}`);
+  const stored = await env.BROWSER_SESSION.get(sessionObjectId).fetch(
+    "https://browser-session/instances",
+  );
+  const records = await stored.json<Array<WorkflowInstanceRecord>>();
+  const selected =
+    instanceId === undefined ? records : records.filter(({ id }) => id === instanceId);
+  if (instanceId !== undefined && selected.length === 0)
+    return Response.json({ error: "Instance not found" }, { status: 404 });
+
+  const instances = await Promise.all(
+    selected.map(async (record) => {
+      const instance = await env.WORKFLOW.get(record.id);
+      return { ...record, ...(await instance.status()) };
+    }),
+  );
+  return Response.json(instanceId === undefined ? instances : instances[0]);
 }
 
 async function handleBrowserSession(request: Request, env: Env): Promise<Response> {
@@ -110,6 +148,34 @@ export class BrowserSession {
     this: BrowserSession,
     request: Request,
   ) {
+    const url = new URL(request.url);
+    if (url.pathname === "/instances") {
+      if (request.method === "GET") {
+        const records = yield* Effect.tryPromise({
+          try: () => this.state.storage.get<Array<WorkflowInstanceRecord>>(WORKFLOW_INSTANCES_KEY),
+          catch: () => new BrowserSessionStorageError({ operation: "read" }),
+        });
+        return Response.json(records ?? []);
+      }
+      if (request.method === "POST") {
+        const record = (yield* Effect.tryPromise({
+          try: () => request.json(),
+          catch: () => new BrowserSessionRequestError({ message: "Request body must be JSON" }),
+        })) as WorkflowInstanceRecord;
+        const records =
+          (yield* Effect.tryPromise({
+            try: () =>
+              this.state.storage.get<Array<WorkflowInstanceRecord>>(WORKFLOW_INSTANCES_KEY),
+            catch: () => new BrowserSessionStorageError({ operation: "read" }),
+          })) ?? [];
+        yield* Effect.tryPromise({
+          try: () => this.state.storage.put(WORKFLOW_INSTANCES_KEY, [record, ...records]),
+          catch: () => new BrowserSessionStorageError({ operation: "write" }),
+        });
+        return new Response(null, { status: 204 });
+      }
+    }
+
     if (request.method === "GET") {
       const stored = yield* Effect.tryPromise({
         try: () => this.state.storage.get<unknown>(WORKFLOW_SOURCE_KEY),
@@ -174,10 +240,13 @@ export default {
     }
 
     if (url.pathname === "/api/workflows") {
-      if (request.method !== "POST") {
-        return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
-      }
-      return startWorkflow(request, env);
+      if (request.method === "POST") return startWorkflow(request, env);
+      if (request.method === "GET") return workflowInstances(request, env);
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, POST" } });
+    }
+
+    if (url.pathname.startsWith("/api/workflows/") && request.method === "GET") {
+      return workflowInstances(request, env, decodeURIComponent(url.pathname.slice(15)));
     }
 
     return env.ASSETS.fetch(request);

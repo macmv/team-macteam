@@ -93,6 +93,20 @@ export const NodePosition = Schema.Struct({ x: Schema.Number, y: Schema.Number }
 /** Canvas coordinates persisted with a workflow node. */
 export type NodePosition = typeof NodePosition.Type;
 
+/** A manual trigger that starts the workflow with a JSON payload. */
+export const TriggerNode = Schema.Struct({
+  id: Schema.NonEmptyString,
+  type: Schema.tag("trigger"),
+  position: NodePosition,
+  data: Schema.Struct({
+    label: Schema.NonEmptyString,
+    description: Schema.String,
+    payload: Schema.String,
+  }),
+});
+/** A manual trigger that starts the workflow with a JSON payload. */
+export type TriggerNode = typeof TriggerNode.Type;
+
 /** A workflow input node. */
 export const InputNode = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -138,7 +152,7 @@ export const OutputNode = Schema.Struct({
 export type OutputNode = typeof OutputNode.Type;
 
 /** Any node accepted by the workflow document. */
-export const WorkflowNode = Schema.Union([InputNode, ConnectorNode, OutputNode]).pipe(
+export const WorkflowNode = Schema.Union([TriggerNode, InputNode, ConnectorNode, OutputNode]).pipe(
   Schema.toTaggedUnion("type"),
 );
 /** Any node accepted by the workflow document. */

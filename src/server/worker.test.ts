@@ -9,13 +9,15 @@ function createEnv(source: string | null = INITIAL_WORKFLOW_SOURCE) {
   const fetch = vi.fn(() => Promise.resolve(Response.json({ source })));
   const get = vi.fn(() => ({ fetch }));
   const idFromName = vi.fn((name: string) => name as unknown as DurableObjectId);
-  const create = vi.fn(() => Promise.resolve({ id: "workflow-123" }));
+  const status = vi.fn(() => Promise.resolve({ status: "running" }));
+  const create = vi.fn(() => Promise.resolve({ id: "workflow-123", status }));
+  const workflowGet = vi.fn(() => Promise.resolve({ id: "workflow-123", status }));
   const env = {
     ASSETS: { fetch: () => Promise.resolve(new Response("client")) },
     BROWSER_SESSION: { idFromName, get },
-    WORKFLOW: { create },
+    WORKFLOW: { create, get: workflowGet },
   } as unknown as Env;
-  return { env, fetch, get, idFromName, create };
+  return { env, fetch, get, idFromName, create, workflowGet };
 }
 
 describe("worker", () => {

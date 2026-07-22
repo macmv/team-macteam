@@ -33,12 +33,18 @@ const PALETTE: ReadonlyArray<{
   readonly mark: string;
   readonly description: string;
 }> = [
+  { type: "trigger", label: "Trigger", mark: "!", description: "Start the workflow manually" },
   { type: "input", label: "Input", mark: "↳", description: "Import source data" },
   { type: "connector", label: "AI connector", mark: "◇", description: "Transform with a model" },
   { type: "output", label: "Output", mark: "↗", description: "Publish the result" },
 ];
 
-const NODE_TYPES = { input: StepNode, connector: StepNode, output: StepNode } as const;
+const NODE_TYPES = {
+  trigger: StepNode,
+  input: StepNode,
+  connector: StepNode,
+  output: StepNode,
+} as const;
 
 const AI_MODELS = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -56,6 +62,8 @@ function updateWorkflowNodeText(
   value: string,
 ): WorkflowNode {
   switch (node.type) {
+    case "trigger":
+      return { ...node, data: { ...node.data, [field]: value } };
     case "input":
       return { ...node, data: { ...node.data, [field]: value } };
     case "connector":
@@ -71,6 +79,9 @@ function updateWorkflowNodeDetail(
   value: string | boolean,
 ): WorkflowNode {
   switch (node.type) {
+    case "trigger":
+      if (field === "payload") return { ...node, data: { ...node.data, payload: String(value) } };
+      return node;
     case "input":
       if (field === "inputType") {
         const input =
@@ -173,6 +184,8 @@ type WorkflowEditorProps = {
   readonly onSourceChange: (source: string) => void;
   readonly showSource: boolean;
   readonly onShowSourceChange: (showSource: boolean) => void;
+  readonly onTrigger: (payload: string) => Promise<void>;
+  readonly triggerState: "idle" | "starting" | "started" | "error";
 };
 
 function WorkflowEditor({
@@ -180,6 +193,8 @@ function WorkflowEditor({
   onSourceChange,
   showSource,
   onShowSourceChange,
+  onTrigger,
+  triggerState,
 }: WorkflowEditorProps) {
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
@@ -362,6 +377,31 @@ function WorkflowEditor({
                 onChange={(event) => updateSelectedNode("description", event.target.value)}
               />
             </SettingField>
+            {selectedNode.type === "trigger" && (
+              <>
+                <SettingField label="JSON payload">
+                  <textarea
+                    rows={7}
+                    value={selectedNode.data.payload}
+                    onChange={(event) => updateSelectedNode("payload", event.target.value)}
+                  />
+                </SettingField>
+                <button
+                  className="run-button"
+                  type="button"
+                  disabled={triggerState === "starting"}
+                  onClick={() => void onTrigger(selectedNode.data.payload)}
+                >
+                  {triggerState === "starting"
+                    ? "Starting…"
+                    : triggerState === "started"
+                      ? "Workflow started"
+                      : triggerState === "error"
+                        ? "Invalid payload or start failed"
+                        : "Run workflow"}
+                </button>
+              </>
+            )}
             {selectedNode.type === "input" && (
               <SettingField label="Input type">
                 <select
@@ -542,12 +582,129 @@ function SettingField({
 
 type PersistenceState = "loading" | "saving" | "saved" | "error";
 
+type WorkflowInstance = {
+  readonly id: string;
+  readonly createdAt: string;
+  readonly status: string;
+  readonly error?: { readonly name: string; readonly message: string };
+  readonly output?: unknown;
+};
+
+function InstancesPage() {
+  const [instances, setInstances] = useState<ReadonlyArray<WorkflowInstance>>([]);
+  const [selectedId, setSelectedId] = useState<string>();
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const response = await fetch("/api/workflows");
+        if (!response.ok) throw new Error("Unable to load instances");
+        const next = (await response.json()) as Array<WorkflowInstance>;
+        if (active) {
+          setInstances(next);
+          setLoadError(false);
+        }
+      } catch {
+        if (active) setLoadError(true);
+      }
+    };
+    void load();
+    const interval = window.setInterval(() => void load(), 2_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  const selected = instances.find(({ id }) => id === selectedId);
+  return (
+    <main className="instances-page">
+      <section className="instances-list">
+        <div className="instances-heading">
+          <div>
+            <span>Workflow activity</span>
+            <h1>Instances</h1>
+          </div>
+          <strong>{instances.filter(({ status }) => status === "running").length} running</strong>
+        </div>
+        {loadError ? (
+          <p className="instances-empty">Instances could not be loaded.</p>
+        ) : instances.length === 0 ? (
+          <p className="instances-empty">
+            No workflow instances yet. Use a Trigger block to start one.
+          </p>
+        ) : (
+          <div className="instance-rows">
+            {instances.map((instance) => (
+              <button key={instance.id} type="button" onClick={() => setSelectedId(instance.id)}>
+                <i className={`status-dot status-dot--${instance.status}`} />
+                <span>
+                  <strong>{instance.id}</strong>
+                  <small>{new Date(instance.createdAt).toLocaleString()}</small>
+                </span>
+                <b>{instance.status}</b>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+      <aside className="instance-detail">
+        {selected === undefined ? (
+          <div className="sidebar-empty">
+            <strong>Select an instance</strong>
+            <span>Inspect its current state and result.</span>
+          </div>
+        ) : (
+          <div className="instance-detail__content">
+            <span>Instance</span>
+            <h2>{selected.id}</h2>
+            <dl>
+              <dt>Status</dt>
+              <dd>{selected.status}</dd>
+              <dt>Started</dt>
+              <dd>{new Date(selected.createdAt).toLocaleString()}</dd>
+              <dt>Current activity</dt>
+              <dd>{selected.status === "running" ? "Processing request" : "No active step"}</dd>
+            </dl>
+            {(selected.output !== undefined || selected.error !== undefined) && (
+              <pre>{JSON.stringify(selected.output ?? selected.error, null, 2)}</pre>
+            )}
+          </div>
+        )}
+      </aside>
+    </main>
+  );
+}
+
 /** Render the JSONC-backed workflow builder. */
 export function App() {
   const [source, setSource] = useState(INITIAL_WORKFLOW_SOURCE);
   const [showSource, setShowSource] = useState(false);
   const [persistenceState, setPersistenceState] = useState<PersistenceState>("loading");
   const [isHydrated, setIsHydrated] = useState(false);
+  const [page, setPage] = useState<"builder" | "instances">("builder");
+  const [triggerState, setTriggerState] = useState<"idle" | "starting" | "started" | "error">(
+    "idle",
+  );
+
+  const triggerWorkflow = useCallback(async (payloadSource: string) => {
+    setTriggerState("starting");
+    try {
+      const payload: unknown = JSON.parse(payloadSource);
+      const response = await fetch("/api/workflows", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error("Workflow did not start");
+      setTriggerState("started");
+      window.setTimeout(() => setTriggerState("idle"), 2_000);
+    } catch {
+      setTriggerState("error");
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -580,33 +737,57 @@ export function App() {
           <span className="brand__mark">CF</span>
           <strong>Workflow Builder</strong>
           <span className="badge">Prototype</span>
+          <nav className="topnav" aria-label="Primary">
+            <button
+              className={page === "builder" ? "is-active" : ""}
+              type="button"
+              onClick={() => setPage("builder")}
+            >
+              Builder
+            </button>
+            <button
+              className={page === "instances" ? "is-active" : ""}
+              type="button"
+              onClick={() => setPage("instances")}
+            >
+              Instances
+            </button>
+          </nav>
         </div>
-        <div className="topbar__actions">
-          <span>
-            {persistenceState === "loading"
-              ? "Loading browser workflow…"
-              : persistenceState === "saving"
-                ? "Saving to Durable Object…"
-                : persistenceState === "error"
-                  ? "Durable Object unavailable"
-                  : "Saved for this browser"}
-          </span>
-          <button type="button" onClick={() => setShowSource((visible) => !visible)}>
-            {showSource ? "Close source" : "Source"}
-          </button>
-          <button type="button" onClick={() => setSource(INITIAL_WORKFLOW_SOURCE)}>
-            Reset canvas
-          </button>
-        </div>
+        {page === "builder" && (
+          <div className="topbar__actions">
+            <span>
+              {persistenceState === "loading"
+                ? "Loading browser workflow…"
+                : persistenceState === "saving"
+                  ? "Saving to Durable Object…"
+                  : persistenceState === "error"
+                    ? "Durable Object unavailable"
+                    : "Saved for this browser"}
+            </span>
+            <button type="button" onClick={() => setShowSource((visible) => !visible)}>
+              {showSource ? "Close source" : "Source"}
+            </button>
+            <button type="button" onClick={() => setSource(INITIAL_WORKFLOW_SOURCE)}>
+              Reset canvas
+            </button>
+          </div>
+        )}
       </header>
-      <ReactFlowProvider>
-        <WorkflowEditor
-          source={source}
-          onSourceChange={setSource}
-          showSource={showSource}
-          onShowSourceChange={setShowSource}
-        />
-      </ReactFlowProvider>
+      {page === "instances" ? (
+        <InstancesPage />
+      ) : (
+        <ReactFlowProvider>
+          <WorkflowEditor
+            source={source}
+            onSourceChange={setSource}
+            showSource={showSource}
+            onShowSourceChange={setShowSource}
+            onTrigger={triggerWorkflow}
+            triggerState={triggerState}
+          />
+        </ReactFlowProvider>
+      )}
     </div>
   );
 }

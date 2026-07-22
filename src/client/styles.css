@@ -55,6 +55,25 @@ button {
   gap: 12px;
 }
 
+.topnav {
+  display: flex;
+  align-self: stretch;
+  margin-left: 18px;
+}
+
+.topnav button {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  padding: 0 14px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.topnav button.is-active {
+  border-bottom-color: #111111;
+}
+
 .brand__mark {
   display: grid;
   width: 31px;
@@ -90,7 +109,8 @@ button {
 }
 
 .topbar button,
-.delete-button {
+.delete-button,
+.run-button {
   border: 1px solid #111111;
   background: #ffffff;
   padding: 8px 12px;
@@ -99,9 +119,169 @@ button {
 }
 
 .topbar button:hover,
-.delete-button:hover {
+.delete-button:hover,
+.run-button:hover {
   background: #111111;
   color: #ffffff;
+}
+
+.run-button {
+  border: 1px solid #111111;
+  background: #111111;
+  color: #ffffff;
+  padding: 11px 14px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.run-button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.instances-page {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) 390px;
+}
+
+.instances-list {
+  overflow: auto;
+  padding: 42px;
+}
+
+.instances-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  border-bottom: 1px solid #111111;
+  padding-bottom: 22px;
+}
+
+.instances-heading span,
+.instance-detail__content > span {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.instances-heading h1 {
+  margin: 4px 0 0;
+  font-size: 40px;
+  letter-spacing: -0.05em;
+}
+
+.instances-heading > strong {
+  margin-bottom: 7px;
+  font-size: 11px;
+}
+
+.instance-rows {
+  display: grid;
+}
+
+.instance-rows button {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  border: 0;
+  border-bottom: 1px solid #cccccc;
+  background: transparent;
+  padding: 18px 8px;
+  text-align: left;
+}
+
+.instance-rows button:hover {
+  background: #ffffff;
+}
+
+.instance-rows span {
+  display: grid;
+  gap: 4px;
+}
+
+.instance-rows strong {
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+.instance-rows small,
+.instance-rows b {
+  color: #737373;
+  font-size: 10px;
+}
+
+.instance-rows b {
+  text-transform: uppercase;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border: 1px solid #111111;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.status-dot--running,
+.status-dot--queued,
+.status-dot--waiting {
+  background: #111111;
+}
+
+.instances-empty {
+  margin-top: 28px;
+  color: #737373;
+  font-size: 12px;
+}
+
+.instance-detail {
+  overflow: auto;
+  border-left: 1px solid #111111;
+  background: #ffffff;
+  padding: 28px;
+}
+
+.instance-detail__content h2 {
+  overflow-wrap: anywhere;
+  margin: 7px 0 30px;
+  font:
+    16px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+
+.instance-detail__content dl {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  margin: 0;
+  border-top: 1px solid #cccccc;
+}
+
+.instance-detail__content dt,
+.instance-detail__content dd {
+  margin: 0;
+  border-bottom: 1px solid #cccccc;
+  padding: 12px 0;
+  font-size: 11px;
+}
+
+.instance-detail__content dt {
+  color: #737373;
+}
+
+.instance-detail__content pre {
+  overflow: auto;
+  margin-top: 28px;
+  border: 1px solid #cccccc;
+  background: #fafafa;
+  padding: 14px;
+  font-size: 10px;
 }
 
 .builder {
@@ -508,6 +688,28 @@ button {
 
   .badge {
     display: none;
+  }
+
+  .brand > strong {
+    display: none;
+  }
+
+  .topnav {
+    margin-left: 0;
+  }
+
+  .instances-page {
+    grid-template-columns: 1fr;
+  }
+
+  .instances-list {
+    padding: 24px 18px;
+  }
+
+  .instance-detail {
+    min-height: 360px;
+    border-top: 1px solid #111111;
+    border-left: 0;
   }
 
   .builder {

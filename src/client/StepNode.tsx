@@ -1,7 +1,7 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { WorkflowNode } from "../shared/workflow-document.ts";
 
-const NODE_MARKS = { input: "↳", connector: "◇", output: "↗" } as const;
+const NODE_MARKS = { trigger: "!", input: "↳", connector: "◇", output: "↗" } as const;
 
 type FlowNodeData = Record<string, unknown> & {
   readonly label: string;
@@ -26,6 +26,8 @@ export function toFlowNode(node: WorkflowNode): FlowNode {
 export function fromFlowNode(node: FlowNode): WorkflowNode {
   const original = node.data.workflowNode;
   switch (original.type) {
+    case "trigger":
+      return { ...original, position: node.position };
     case "input":
       return { ...original, position: node.position };
     case "connector":
@@ -37,6 +39,8 @@ export function fromFlowNode(node: FlowNode): WorkflowNode {
 
 function nodeDetail(node: WorkflowNode): string {
   switch (node.type) {
+    case "trigger":
+      return "manual";
     case "input":
       return node.data.input.type;
     case "connector":

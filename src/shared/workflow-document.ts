@@ -71,6 +71,17 @@ export function makeWorkflowNode(
   position: WorkflowNode["position"],
 ): WorkflowNode {
   switch (type) {
+    case "trigger":
+      return {
+        id,
+        type,
+        position,
+        data: {
+          label: "Manual trigger",
+          description: "Start this workflow on demand",
+          payload: "{}",
+        },
+      };
     case "input":
       return {
         id,
