@@ -4,21 +4,18 @@ import {
   applyNodeChanges,
   Background,
   BackgroundVariant,
-  BezierEdge,
   ControlButton,
   Controls,
   MarkerType,
   Panel as ReactFlowPanel,
-  Position,
   ReactFlow,
   ReactFlowProvider,
-  useNodes,
   useReactFlow,
-  type EdgeProps,
   type EdgeChange,
   type NodeChange,
   type OnNodeDrag,
 } from "@xyflow/react";
+import { createSmartEdge } from "@tisoap/react-flow-smart-edge";
 import { Effect, Result } from "effect";
 import {
   useCallback,
@@ -72,67 +69,13 @@ const NODE_TYPES = {
   output: StepNode,
 } as const;
 
-function DirectionalBezierEdge(props: EdgeProps) {
-  const nodes = useNodes<FlowNode>();
-  const sourceNode = nodes.find(({ id }) => id === props.source);
-  const targetNode = nodes.find(({ id }) => id === props.target);
-  const sourceWidth = sourceNode?.measured?.width ?? sourceNode?.width;
-  const sourceHeight = sourceNode?.measured?.height ?? sourceNode?.height;
-  const targetWidth = targetNode?.measured?.width ?? targetNode?.width;
-  const targetHeight = targetNode?.measured?.height ?? targetNode?.height;
-  if (
-    sourceNode === undefined ||
-    targetNode === undefined ||
-    sourceWidth === undefined ||
-    sourceHeight === undefined ||
-    targetWidth === undefined ||
-    targetHeight === undefined
-  )
-    return <BezierEdge {...props} />;
-
-  const sourceCenter = {
-    x: sourceNode.position.x + sourceWidth / 2,
-    y: sourceNode.position.y + sourceHeight / 2,
-  };
-  const targetCenter = {
-    x: targetNode.position.x + targetWidth / 2,
-    y: targetNode.position.y + targetHeight / 2,
-  };
-  const horizontal =
-    Math.abs(targetCenter.x - sourceCenter.x) > Math.abs(targetCenter.y - sourceCenter.y) * 1.5;
-  if (horizontal) {
-    const pointsRight = targetCenter.x > sourceCenter.x;
-    return (
-      <BezierEdge
-        {...props}
-        sourceX={pointsRight ? sourceNode.position.x + sourceWidth : sourceNode.position.x}
-        sourceY={sourceCenter.y}
-        sourcePosition={pointsRight ? Position.Right : Position.Left}
-        targetX={pointsRight ? targetNode.position.x - 6 : targetNode.position.x + targetWidth + 6}
-        targetY={targetCenter.y}
-        targetPosition={pointsRight ? Position.Left : Position.Right}
-      />
-    );
-  }
-
-  const pointsDown = targetCenter.y > sourceCenter.y;
-  return (
-    <BezierEdge
-      {...props}
-      sourceX={sourceCenter.x}
-      sourceY={pointsDown ? sourceNode.position.y + sourceHeight : sourceNode.position.y}
-      sourcePosition={pointsDown ? Position.Bottom : Position.Top}
-      targetX={targetCenter.x}
-      targetY={pointsDown ? targetNode.position.y - 6 : targetNode.position.y + targetHeight + 6}
-      targetPosition={pointsDown ? Position.Top : Position.Bottom}
-    />
-  );
-}
-
-const EDGE_TYPES = { directional: DirectionalBezierEdge } as const;
-
+const ObstacleAvoidingSmoothStepEdge = createSmartEdge("smoothstep", {
+  gridRatio: 10,
+  nodePadding: 16,
+});
+const EDGE_TYPES = { obstacleAvoidingSmoothStep: ObstacleAvoidingSmoothStepEdge } as const;
 const DEFAULT_EDGE_OPTIONS = {
-  type: "directional",
+  type: "obstacleAvoidingSmoothStep",
   markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "#111111" },
 } as const;
 
@@ -504,8 +447,8 @@ function WorkflowEditor({
             nodes={flowNodes}
             edges={renderedEdges}
             nodeTypes={NODE_TYPES}
-            deleteKeyCode={null}
             edgeTypes={EDGE_TYPES}
+            deleteKeyCode={null}
             defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
             onNodesChange={onNodesChange}
             onNodeDragStop={onNodeDragStop}
