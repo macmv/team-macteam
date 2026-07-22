@@ -1,8 +1,16 @@
 {
-	"name": "team-macteam",
-	"main": "src/index.ts",
-	"compatibility_date": "2026-07-21",
-	"observability": {
-		"enabled": true,
-	},
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "team-macteam",
+  "main": "src/server/worker.ts",
+  "compatibility_date": "2026-07-21",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  // Vite supplies the client output directory at build time. The worker uses
+  // this binding to serve the SPA for requests not handled by the API.
+  "assets": {
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "single-page-application",
+  },
+  "observability": { "enabled": true },
 }
