@@ -57,6 +57,7 @@ button {
 
 .topnav {
   display: flex;
+  gap: 12px;
   align-self: stretch;
   margin-left: 18px;
 }
