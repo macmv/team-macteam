@@ -374,7 +374,9 @@ button {
 }
 
 .source {
+  position: relative;
   display: flex;
+  overflow: hidden;
   flex-direction: column;
   min-height: 0;
   border-left: 1px solid #111111;
@@ -653,15 +655,25 @@ button {
 }
 
 .delete-button {
-  margin-top: auto;
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  left: 18px;
+  z-index: 5;
+  margin: 0;
+  box-shadow: 0 -12px 0 #ffffff;
 }
 
 .node-settings {
   display: flex;
-  min-height: 100%;
+  min-height: 0;
   flex: 1;
   flex-direction: column;
   gap: 28px;
+  overflow-y: auto;
+  margin: 0 -18px -18px;
+  padding: 0 18px 72px;
+  scrollbar-gutter: stable;
 }
 
 .sidebar-empty {
@@ -1063,9 +1075,9 @@ button {
   font-size: 9px;
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
   .builder {
-    grid-template-columns: 180px minmax(360px, 1fr) 320px;
+    grid-template-columns: 170px minmax(280px, 1fr) minmax(280px, 34vw);
   }
 
   .topbar__actions > span {
@@ -1073,7 +1085,7 @@ button {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 820px) {
   body {
     overflow: auto;
   }
@@ -1081,6 +1093,27 @@ button {
   .app-shell {
     height: auto;
     min-height: 100vh;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+    padding: 0 12px;
+  }
+
+  .brand {
+    width: 100%;
+    min-width: 0;
+    height: 52px;
+  }
+
+  .topbar__actions {
+    width: calc(100% + 24px);
+    min-height: 48px;
+    justify-content: flex-end;
+    margin: 0 -12px;
+    border-top: 1px solid #d4d4d4;
+    padding: 7px 12px;
   }
 
   .badge {
@@ -1092,7 +1125,14 @@ button {
   }
 
   .topnav {
-    margin-left: 0;
+    min-width: 0;
+    margin-left: auto;
+    overflow-x: auto;
+  }
+
+  .topnav button {
+    flex: 0 0 auto;
+    padding: 0 10px;
   }
 
   .instances-page {
@@ -1111,7 +1151,7 @@ button {
 
   .builder {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 60vh 520px;
+    grid-template-rows: auto minmax(480px, 65vh) minmax(420px, 75vh);
   }
 
   .palette {
@@ -1126,5 +1166,46 @@ button {
   .source {
     border-top: 1px solid #111111;
     border-left: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar__actions button {
+    flex: 1;
+  }
+
+  .instances-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .instances-heading h1 {
+    font-size: 34px;
+  }
+
+  .instance-rows button {
+    grid-template-columns: 12px minmax(0, 1fr);
+  }
+
+  .instance-rows b {
+    grid-column: 2;
+  }
+
+  .palette__items {
+    grid-template-columns: 1fr;
+  }
+
+  .setting-row {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .setting-row > input:not([type="checkbox"]),
+  .setting-row > select,
+  .setting-row > textarea,
+  .setting-row > .settings-dropdown {
+    width: 100%;
+    flex-basis: auto;
   }
 }
