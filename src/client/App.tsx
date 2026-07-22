@@ -467,7 +467,10 @@ function WorkflowEditor({
             maxZoom={2}
           >
             <Background color="#d4d4d4" gap={24} size={1} variant={BackgroundVariant.Dots} />
-            <Controls showInteractive={false} />
+            <Controls
+              showInteractive={false}
+              onFitView={() => void fitView({ duration: 300, padding: 0.2 })}
+            />
             {editingConnections && selectedNode !== undefined && (
               <ReactFlowPanel position="top-center">
                 <div className="connection-picking-hint">
@@ -475,18 +478,6 @@ function WorkflowEditor({
                 </div>
               </ReactFlowPanel>
             )}
-            <ReactFlowPanel position="bottom-center">
-              <button
-                aria-label="Center workflow"
-                className="center-workflow-button"
-                title="Center workflow"
-                type="button"
-                onClick={() => void fitView({ duration: 300, padding: 0.2 })}
-              >
-                <span aria-hidden="true">⌾</span>
-                Center
-              </button>
-            </ReactFlowPanel>
           </ReactFlow>
         )}
       </section>
