@@ -7,7 +7,13 @@ const connector: ConnectorNode = {
   id: "generate",
   type: "connector",
   position: { x: 0, y: 0 },
-  data: { label: "Generate", model: "model", prompt: "Build a dashboard.", bindings: [] },
+  data: {
+    label: "Generate",
+    connectorType: "ai-transform",
+    model: "model",
+    prompt: "Build a dashboard.",
+    bindings: [],
+  },
 };
 
 function documentWithOutput(output: OutputNode): WorkflowDocument {

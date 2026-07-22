@@ -53,7 +53,7 @@ function nodeDetail(node: WorkflowNode): string {
     case "input":
       return node.data.input.type;
     case "connector":
-      return node.data.model;
+      return node.data.connectorType === "ai-transform" ? node.data.model : "query-logs";
     case "decider":
       return node.data.model;
     case "output":
@@ -63,6 +63,7 @@ function nodeDetail(node: WorkflowNode): string {
 
 function modelProviderIcon(node: WorkflowNode): string | undefined {
   if (node.type !== "connector" && node.type !== "decider") return undefined;
+  if (!("model" in node.data)) return undefined;
   if (node.data.model.includes("meta/")) return "/assets/meta.ico";
   if (node.data.model.includes("mistral")) return "/assets/mistral.ico";
   return "/assets/cloudflare.ico";

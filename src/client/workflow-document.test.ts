@@ -169,7 +169,7 @@ describe("workflow document", () => {
       target: "connector-decide",
     });
     expect(parsed.success.nodes.find(({ id }) => id === "connector-kimi")).toMatchObject({
-      data: { prompt: "make a log query" },
+      data: { prompt: "Return a JSON object with a non-empty query field and no other text." },
     });
     expect(parsed.success.nodes.find(({ id }) => id === "connector-decide")).toMatchObject({
       data: { model: "@cf/zai-org/glm-4.7-flash" },

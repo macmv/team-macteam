@@ -52,6 +52,7 @@ const document: WorkflowDocument = {
       position: { x: 100, y: 0 },
       data: {
         label: "AI",
+        connectorType: "ai-transform",
         model: "@cf/test/model",
         prompt: "Write a report.",
         bindings: [
@@ -72,6 +73,7 @@ const document: WorkflowDocument = {
       position: { x: 200, y: 200 },
       data: {
         label: "AI review",
+        connectorType: "ai-transform",
         model: AI_GATEWAY_AUTO_MODEL,
         prompt: "Review the report.",
         bindings: [],

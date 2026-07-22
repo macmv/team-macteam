@@ -161,6 +161,10 @@ function WorkflowEditor({
   const { fitView, screenToFlowPosition } = useReactFlow<FlowNode, WorkflowEdge>();
   const document = Result.isSuccess(parsed) ? parsed.success : undefined;
   const selectedNode = document?.nodes.find(({ id }) => id === selectedNodeId);
+  const selectedModel =
+    selectedNode !== undefined && "model" in selectedNode.data
+      ? selectedNode.data.model
+      : undefined;
   const [flowNodes, setFlowNodes] = useState<Array<FlowNode>>(
     () => document?.nodes.map((node) => toFlowNode(node)) ?? [],
   );
@@ -294,7 +298,11 @@ function WorkflowEditor({
             if (field === "label" || field === "description") {
               return updateWorkflowNodeText(node, field, String(value));
             }
-            if (field === "model" && node.type === "connector") {
+            if (
+              field === "model" &&
+              node.type === "connector" &&
+              node.data.connectorType === "ai-transform"
+            ) {
               return {
                 ...node,
                 data: {
@@ -879,27 +887,40 @@ function WorkflowEditor({
               )}
             {(selectedNode.type === "connector" || selectedNode.type === "decider") && (
               <>
-                <SettingField label="Model">
-                  <SettingDropdown
-                    value={selectedNode.data.model}
-                    options={[
-                      {
-                        value: AI_GATEWAY_AUTO_MODEL,
-                        label: modelDisplayName(AI_GATEWAY_AUTO_MODEL),
-                      },
-                      ...(AI_MODELS.includes(
-                        selectedNode.data.model as (typeof AI_MODELS)[number],
-                      ) || selectedNode.data.model === AI_GATEWAY_AUTO_MODEL
-                        ? []
-                        : [{ value: selectedNode.data.model, label: selectedNode.data.model }]),
-                      ...AI_MODELS.map((model) => ({
-                        value: model,
-                        label: modelDisplayName(model),
-                      })),
-                    ]}
-                    onChange={(value) => updateSelectedNode("model", value)}
-                  />
-                </SettingField>
+                {selectedNode.type === "connector" && (
+                  <SettingField label="Type">
+                    <SettingDropdown
+                      value={selectedNode.data.connectorType}
+                      options={[
+                        { value: "ai-transform", label: "AI Transform" },
+                        { value: "query-logs", label: "Query demo logs" },
+                      ]}
+                      onChange={(value) => updateSelectedNode("connectorType", value)}
+                    />
+                  </SettingField>
+                )}
+                {selectedModel !== undefined && (
+                  <SettingField label="Model">
+                    <SettingDropdown
+                      value={selectedModel}
+                      options={[
+                        {
+                          value: AI_GATEWAY_AUTO_MODEL,
+                          label: modelDisplayName(AI_GATEWAY_AUTO_MODEL),
+                        },
+                        ...(AI_MODELS.includes(selectedModel as (typeof AI_MODELS)[number]) ||
+                        selectedModel === AI_GATEWAY_AUTO_MODEL
+                          ? []
+                          : [{ value: selectedModel, label: selectedModel }]),
+                        ...AI_MODELS.map((model) => ({
+                          value: model,
+                          label: modelDisplayName(model),
+                        })),
+                      ]}
+                      onChange={(value) => updateSelectedNode("model", value)}
+                    />
+                  </SettingField>
+                )}
                 <SettingField label="Prompt">
                   <textarea
                     rows={7}

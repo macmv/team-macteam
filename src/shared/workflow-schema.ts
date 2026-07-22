@@ -12,6 +12,11 @@ export const ConnectorBinding = Schema.Struct({
 /** A named value supplied to a Connector by another node. */
 export type ConnectorBinding = typeof ConnectorBinding.Type;
 
+/** The operation performed by a Connector node. */
+export const ConnectorType = Schema.Literals(["ai-transform", "query-logs"]);
+/** The operation performed by a Connector node. */
+export type ConnectorType = typeof ConnectorType.Type;
+
 /** A binding exposed to a generated site. */
 export const SiteBinding = Schema.Struct({
   name: Schema.NonEmptyString,
@@ -169,12 +174,21 @@ export const ConnectorNode = Schema.Struct({
   id: Schema.NonEmptyString,
   type: Schema.tag("connector"),
   position: NodePosition,
-  data: Schema.Struct({
-    label: Schema.NonEmptyString,
-    model: Schema.NonEmptyString,
-    prompt: Schema.NonEmptyString,
-    bindings: Schema.Array(ConnectorBinding),
-  }),
+  data: Schema.Union([
+    Schema.Struct({
+      label: Schema.NonEmptyString,
+      connectorType: Schema.tag("ai-transform"),
+      model: Schema.NonEmptyString,
+      prompt: Schema.NonEmptyString,
+      bindings: Schema.Array(ConnectorBinding),
+    }),
+    Schema.Struct({
+      label: Schema.NonEmptyString,
+      connectorType: Schema.tag("query-logs"),
+      prompt: Schema.NonEmptyString,
+      bindings: Schema.Array(ConnectorBinding),
+    }),
+  ]).pipe(Schema.toTaggedUnion("connectorType")),
 });
 /** An AI transformation node. */
 export type ConnectorNode = typeof ConnectorNode.Type;

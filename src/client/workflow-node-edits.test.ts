@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { OutputNode, TriggerNode } from "../shared/workflow-schema.ts";
+import type { ConnectorNode, OutputNode, TriggerNode } from "../shared/workflow-schema.ts";
 import { updateWorkflowNodeDetail, updateWorkflowNodeText } from "../shared/workflow-document.ts";
 
 function siteOutputNode(): OutputNode {
@@ -23,6 +23,25 @@ function siteOutputNode(): OutputNode {
 }
 
 describe("updateWorkflowNodeDetail", () => {
+  it("changes a connector type", () => {
+    const node: ConnectorNode = {
+      id: "connector",
+      type: "connector",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "AI",
+        connectorType: "ai-transform",
+        model: "model",
+        prompt: "Do it.",
+        bindings: [],
+      },
+    };
+
+    const updated = updateWorkflowNodeDetail(node, "connectorType", "query-logs");
+
+    expect(updated).toMatchObject({ data: { connectorType: "query-logs" } });
+  });
+
   it("updates a generated site's runtime", () => {
     const updated = updateWorkflowNodeDetail(siteOutputNode(), "runtime", "container");
 
@@ -122,7 +141,13 @@ describe("updateWorkflowNodeText", () => {
         id: "ai",
         type: "connector",
         position: { x: 0, y: 0 },
-        data: { label: "AI", model: "model", prompt: "Do it.", bindings: [] },
+        data: {
+          label: "AI",
+          connectorType: "ai-transform",
+          model: "model",
+          prompt: "Do it.",
+          bindings: [],
+        },
       },
       "label",
       "Summarize",

@@ -112,7 +112,10 @@ ALL SUPPORTED NODE TYPES AND CONFIGURATION OPTIONS:
    inputConfig is exactly one of:
    - { "type": "jira", "url": "valid absolute URL", "jql": "non-empty JQL string" }
    - { "type": "workers-observability", "url": "valid absolute URL", "accountId": "non-empty string", "query": "non-empty query string" }
-3. connector data: { "label": "non-empty string", "model": "non-empty model name", "prompt": "non-empty string", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id", "selector": "string" }, ...] }
+3. connector data is exactly one of:
+   - { "label": "non-empty string", "connectorType": "ai-transform", "model": "non-empty model name", "prompt": "non-empty string", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id", "selector": "string" }, ...] }
+   - { "label": "non-empty string", "connectorType": "query-logs", "prompt": "non-empty string", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id", "selector": "string" }, ...] }
+   A query-logs connector accepts JSON shaped { "query": "non-empty string" } and returns a JSON list of demo logs.
 4. decider data: { "label": "non-empty string", "description": "string", "model": "non-empty model name", "prompt": "non-empty string" }
 5. output data: { "label": "non-empty string", "description": "string", "output": outputConfig }
    outputConfig is exactly one of:

@@ -46,19 +46,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Backfill fields added after a document may have been persisted. Decider nodes
- * gained a required `description`; documents saved before that omit it, so
- * default it to an empty string before validation. Once the document is
- * re-serialized the field is written back into the JSONC automatically.
+ * Backfill fields added after a document may have been persisted. Node schemas
+ * gained required fields over time, so populate defaults before validation.
+ * Once a document is re-serialized the fields are written back automatically.
  */
 function backfillLegacyFields(input: unknown): unknown {
   if (!isRecord(input) || !Array.isArray(input.nodes)) return input;
   return {
     ...input,
     nodes: input.nodes.map((node) => {
-      if (!isRecord(node) || node.type !== "decider" || !isRecord(node.data)) return node;
-      if ("description" in node.data) return node;
-      return { ...node, data: { ...node.data, description: "" } };
+      if (!isRecord(node) || !isRecord(node.data)) return node;
+      if (node.type === "decider" && !("description" in node.data)) {
+        return { ...node, data: { ...node.data, description: "" } };
+      }
+      if (node.type === "connector" && !("connectorType" in node.data)) {
+        return { ...node, data: { ...node.data, connectorType: "ai-transform" } };
+      }
+      return node;
     }),
   };
 }
@@ -255,7 +259,23 @@ export function updateWorkflowNodeDetail(
       }
       return node;
     case "connector":
-      if (field === "model") return { ...node, data: { ...node.data, model: String(value) } };
+      if (field === "connectorType" && value === "query-logs")
+        return {
+          ...node,
+          data: {
+            label: node.data.label,
+            connectorType: value,
+            prompt: node.data.prompt,
+            bindings: node.data.bindings,
+          },
+        };
+      if (field === "connectorType" && value === "ai-transform")
+        return {
+          ...node,
+          data: { ...node.data, connectorType: value, model: "@cf/zai-org/glm-4.7-flash" },
+        };
+      if (field === "model" && node.data.connectorType === "ai-transform")
+        return { ...node, data: { ...node.data, model: String(value) } };
       if (field === "prompt") return { ...node, data: { ...node.data, prompt: String(value) } };
       return node;
     case "decider":
@@ -393,6 +413,7 @@ export function makeWorkflowNode(
         position,
         data: {
           label: "AI transform",
+          connectorType: "ai-transform",
           model: "@cf/zai-org/glm-4.7-flash",
           prompt: "Summarize the supplied issues as a concise weekly update.",
           bindings: [],
@@ -475,19 +496,20 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
       "position": { "x": 640, "y": 380 },
       "data": {
         "label": "Kimi",
+        "connectorType": "ai-transform",
         "model": "kimi",
-        "prompt": "make a log query",
+        "prompt": "Return a JSON object with a non-empty query field and no other text.",
         "bindings": []
       }
     },
     {
-      "id": "connector-datadog",
+      "id": "connector-logs",
       "type": "connector",
       "position": { "x": 640, "y": 560 },
       "data": {
-        "label": "Fetch from Datadog",
-        "model": "datadog",
-        "prompt": "Fetch logs from Datadog using the supplied query.",
+        "label": "Query demo logs",
+        "connectorType": "query-logs",
+        "prompt": "Read a JSON input containing a query and return matching logs.",
         "bindings": []
       }
     },
@@ -497,7 +519,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
       "position": { "x": 360, "y": 720 },
       "data": {
         "label": "Logs",
-        "description": "Logs returned from Datadog",
+        "description": "Demo logs returned by the query",
         "output": { "type": "text", "format": "markdown" }
       }
     }
@@ -506,8 +528,8 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
     { "id": "jira-decide", "source": "input-jira", "target": "connector-decide" },
     { "id": "decide-email", "source": "connector-decide", "target": "output-email" },
     { "id": "decide-kimi", "source": "connector-decide", "target": "connector-kimi" },
-    { "id": "kimi-datadog", "source": "connector-kimi", "target": "connector-datadog" },
-    { "id": "datadog-logs", "source": "connector-datadog", "target": "output-logs" },
+    { "id": "kimi-logs", "source": "connector-kimi", "target": "connector-logs" },
+    { "id": "query-logs", "source": "connector-logs", "target": "output-logs" },
     { "id": "logs-decide", "source": "output-logs", "target": "connector-decide" }
   ]
 }

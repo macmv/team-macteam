@@ -138,6 +138,30 @@ const DEMO_ISSUES: JsonValue = {
   ],
 };
 
+const DEMO_LOGS: JsonValue[] = [
+  {
+    timestamp: "2026-07-22T14:03:18.412Z",
+    level: "error",
+    service: "checkout-api",
+    message: "Payment provider request timed out",
+    requestId: "req_demo_01",
+  },
+  {
+    timestamp: "2026-07-22T14:03:19.087Z",
+    level: "warn",
+    service: "checkout-api",
+    message: "Retrying payment provider request",
+    requestId: "req_demo_01",
+  },
+  {
+    timestamp: "2026-07-22T14:04:02.731Z",
+    level: "info",
+    service: "orders-worker",
+    message: "Order completed successfully",
+    requestId: "req_demo_02",
+  },
+];
+
 function readDemoIssues(): JsonValue {
   return DEMO_ISSUES;
 }
@@ -228,6 +252,24 @@ async function runConnector(
       .map(({ source }) => [source, sourceResult(results, source)]),
   );
   const bindings = { ...connectedBindings, ...explicitBindings };
+  if (node.data.connectorType === "query-logs") {
+    const values = Object.values(bindings);
+    const rawInput = values.length === 1 ? values[0]! : bindings;
+    let input: JsonValue = rawInput;
+    if (typeof rawInput === "string") {
+      try {
+        input = JSON.parse(rawInput) as JsonValue;
+      } catch {
+        throw new Error("Log query input must be valid JSON");
+      }
+    }
+    if (!isJsonRecord(input) || typeof input.query !== "string" || input.query.trim() === "") {
+      throw new Error('Log query input must have the shape {"query":"non-empty string"}');
+    }
+    emitLog({ type: "message", message: `Running demo log query: ${input.query}` });
+    emitLog({ type: "message", message: `Returned ${DEMO_LOGS.length} demo logs` });
+    return DEMO_LOGS;
+  }
   const prompt = `${buildConnectorPrompt(document, node)}\n\nBindings:\n${JSON.stringify(bindings, null, 2)}`;
   emitLog({ type: "message", message: `Invoking ${node.data.model}` });
   emitLog({ type: "ai-chat", role: "user", content: prompt });
