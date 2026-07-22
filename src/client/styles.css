@@ -770,6 +770,13 @@ button {
   margin-top: 7px;
 }
 
+.node-settings__header p {
+  margin: 7px 0 0;
+  color: #737373;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
 .palette__items {
   display: grid;
   gap: 8px;

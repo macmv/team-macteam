@@ -211,6 +211,22 @@ function isWorkflowNodeType(value: string): value is WorkflowNode["type"] {
   return PALETTE.some(({ type }) => type === value);
 }
 
+function getNodeEditorDescription(node: WorkflowNode): string {
+  switch (node.type) {
+    case "trigger":
+    case "output":
+      return node.data.description;
+    case "input":
+      return node.data.input.type === "jira"
+        ? "Imports Jira issues so they can be processed by the workflow."
+        : "Queries Workers Observability logs and makes the results available to the workflow.";
+    case "connector":
+      return "Uses AI to transform information received from connected blocks.";
+    case "decider":
+      return "Uses AI to choose which path the workflow should take next.";
+  }
+}
+
 type WorkflowEditorProps = {
   readonly source: string;
   readonly canUndo: boolean;
@@ -468,7 +484,6 @@ function WorkflowEditor({
     <div className="builder">
       <aside className="palette panel">
         <div className="panel__heading">
-          <span>01</span>
           <h2>Steps</h2>
         </div>
         <p className="panel__description">
@@ -615,6 +630,7 @@ function WorkflowEditor({
           <div className="node-settings">
             <div className="node-settings__header">
               <h2>{selectedNode.data.label}</h2>
+              <p>{getNodeEditorDescription(selectedNode)}</p>
             </div>
             {selectedNode.type !== "trigger" && (
               <section className="connection-settings">
