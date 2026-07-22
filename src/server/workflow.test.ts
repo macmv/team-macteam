@@ -1,6 +1,16 @@
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const git = vi.hoisted(() => ({
+  init: vi.fn().mockResolvedValue(null),
+  add: vi.fn().mockResolvedValue(null),
+  commit: vi.fn().mockResolvedValue("artifact-commit"),
+  push: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock("isomorphic-git", () => git);
+vi.mock("isomorphic-git/http/web", () => ({ default: {} }));
+
 vi.mock("cloudflare:workers", () => ({
   WorkflowEntrypoint: class {
     protected env: unknown;
@@ -109,7 +119,7 @@ const document: WorkflowDocument = {
         description: "",
         output: {
           type: "site",
-          projectName: "weekly-report",
+          projectName: "Weekly Report / 2026",
           files: [{ path: "index.html", content: "<main>Weekly report</main>" }],
           runtime: "sandbox",
           database: "durable-object",
@@ -162,8 +172,16 @@ describe("WorkflowRunner", () => {
       .fn()
       .mockResolvedValue(Response.json({ choices: [{ message: { content: "weekly report" } }] }));
     const send = vi.fn().mockResolvedValue({ messageId: "message-1" });
+    const revokeToken = vi.fn().mockResolvedValue(true);
+    const artifactsRepo = {
+      createToken: vi.fn().mockResolvedValue({ plaintext: "artifact-token?expires=1" }),
+      revokeToken,
+    };
+    const artifacts = { get: vi.fn().mockResolvedValue(artifactsRepo), create: vi.fn() };
     const env = {
       AI: { run: aiRun, gateway: () => ({ run: gatewayRun }) },
+      ARTIFACTS: artifacts,
+      ARTIFACTS_NAMESPACE: "team-macteam",
       SEND_EMAIL: { send },
       EMAIL_FROM: "reports@example.com",
       CLOUDFLARE_API_TOKEN: "cloudflare-token",
@@ -191,7 +209,11 @@ describe("WorkflowRunner", () => {
         text: "weekly report",
         csv: "value\nweekly report",
         email: { delivered: true, messageId: "message-1", recipients: ["team@example.com"] },
-        site: { projectName: "weekly-report", deployment: { url: "https://deployment.pages.dev" } },
+        site: {
+          projectName: "weekly-report-2026",
+          artifact: { repository: "weekly-report-2026", commit: "artifact-commit" },
+          deployment: { url: "https://deployment.pages.dev" },
+        },
       },
     });
     expect(stepDo).toHaveBeenCalledTimes(8);
@@ -231,11 +253,11 @@ describe("WorkflowRunner", () => {
     });
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("jira"))).toBe(false);
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/pages/projects/weekly-report/deployments"),
+      expect.stringContaining("/pages/projects/weekly-report-2026/deployments"),
       expect.objectContaining({ method: "POST", body: expect.any(FormData) }),
     );
     const deploymentCall = fetchMock.mock.calls.find(([input]) =>
-      String(input).includes("/pages/projects/weekly-report/deployments"),
+      String(input).includes("/pages/projects/weekly-report-2026/deployments"),
     );
     const deploymentForm = deploymentCall?.[1]?.body;
     expect(deploymentForm).toBeInstanceOf(FormData);
@@ -249,6 +271,16 @@ describe("WorkflowRunner", () => {
           ),
       }),
     );
+    expect(artifacts.get).toHaveBeenCalledWith("weekly-report-2026");
+    expect(artifacts.create).not.toHaveBeenCalled();
+    expect(git.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: "https://account-id.artifacts.cloudflare.net/git/team-macteam/weekly-report-2026.git",
+        ref: "main",
+        force: true,
+      }),
+    );
+    expect(revokeToken).toHaveBeenCalledWith("artifact-token?expires=1");
   });
 
   it("uses a decider to revisit a cycle and select one of its outgoing instances", async () => {

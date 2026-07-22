@@ -55,7 +55,9 @@ export type Env = {
   readonly WORKFLOW: Workflow<WorkflowRequest>;
   readonly AI: Ai;
   readonly SEND_EMAIL: SendEmail;
+  readonly ARTIFACTS: Artifacts;
   readonly EMAIL_FROM: string;
+  readonly ARTIFACTS_NAMESPACE: string;
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
   readonly AI_GATEWAY_ID?: string;

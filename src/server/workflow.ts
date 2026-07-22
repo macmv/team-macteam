@@ -1,6 +1,13 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { Result, Schema } from "effect";
 import {
+  add as gitAdd,
+  commit as gitCommit,
+  init as gitInit,
+  push as gitPush,
+} from "isomorphic-git";
+import http from "isomorphic-git/http/web";
+import {
   parseWorkflowDocument,
   type WorkflowDocument,
   type WorkflowNode,
@@ -20,6 +27,7 @@ import {
 import type { Env } from "./worker.ts";
 import type { WorkflowActionLog, WorkflowActionRecord } from "./worker.ts";
 import { buildConnectorPrompt, CONNECTOR_SYSTEM_PROMPT } from "./connector-prompt.ts";
+import { MemoryFS } from "./memory-fs.ts";
 
 export type JsonValue =
   | null
@@ -488,6 +496,89 @@ async function sha256(value: string): Promise<string> {
 
 type CloudflareEnvelope = { success?: boolean; result?: JsonValue; errors?: JsonValue };
 
+function siteProjectName(value: string): string {
+  const normalized = value
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/gu, "-")
+    .replaceAll(/^-+|-+$/gu, "")
+    .slice(0, 58)
+    .replace(/-+$/u, "");
+  return normalized || "generated-site";
+}
+
+function artifactsErrorCode(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null && "code" in error
+    ? String(error.code)
+    : undefined;
+}
+
+function artifactRemote(env: Env, repository: string): string {
+  const accountId = requireEnv(env.CLOUDFLARE_ACCOUNT_ID, "CLOUDFLARE_ACCOUNT_ID");
+  const namespace = requireEnv(env.ARTIFACTS_NAMESPACE, "ARTIFACTS_NAMESPACE");
+  return `https://${accountId}.artifacts.cloudflare.net/git/${encodeURIComponent(namespace)}/${encodeURIComponent(repository)}.git`;
+}
+
+async function artifactWriteCredential(
+  env: Env,
+  repository: string,
+): Promise<{ readonly remote: string; readonly token: string }> {
+  try {
+    const repo = await env.ARTIFACTS.get(repository);
+    const token = await repo.createToken("write", 3600);
+    return { remote: artifactRemote(env, repository), token: token.plaintext };
+  } catch (error) {
+    if (artifactsErrorCode(error) !== "NOT_FOUND") throw error;
+    try {
+      const created = await env.ARTIFACTS.create(repository, {
+        setDefaultBranch: "main",
+        description: "Generated site source",
+      });
+      return { remote: created.remote, token: created.token };
+    } catch (createError) {
+      if (artifactsErrorCode(createError) !== "ALREADY_EXISTS") throw createError;
+      const repo = await env.ARTIFACTS.get(repository);
+      const token = await repo.createToken("write", 3600);
+      return { remote: artifactRemote(env, repository), token: token.plaintext };
+    }
+  }
+}
+
+async function syncArtifactRepository(
+  env: Env,
+  repository: string,
+  files: ReadonlyArray<{ readonly path: string; readonly content: string }>,
+): Promise<string> {
+  const credential = await artifactWriteCredential(env, repository);
+  const fs = new MemoryFS();
+  const dir = "/site";
+  try {
+    await gitInit({ fs, dir, defaultBranch: "main" });
+    for (const file of files) {
+      await fs.promises.writeFile(`${dir}/${file.path}`, file.content);
+      await gitAdd({ fs, dir, filepath: file.path });
+    }
+    const commit = await gitCommit({
+      fs,
+      dir,
+      message: "Update generated site",
+      author: { name: "Team MacTeam", email: "team-macteam@cloudflare.com" },
+    });
+    await gitPush({
+      fs,
+      http,
+      dir,
+      url: credential.remote,
+      ref: "main",
+      force: true,
+      onAuth: () => ({ username: "x", password: credential.token.split("?expires=")[0] }),
+    });
+    return commit;
+  } finally {
+    const repo = await env.ARTIFACTS.get(repository).catch(() => null);
+    await repo?.revokeToken(credential.token).catch(() => null);
+  }
+}
+
 async function cloudflareApi(
   env: Env,
   path: string,
@@ -507,29 +598,35 @@ async function cloudflareApi(
 
 async function deploySite(output: SiteOutput, results: NodeResults, env: Env): Promise<JsonValue> {
   const accountId = requireEnv(env.CLOUDFLARE_ACCOUNT_ID, "CLOUDFLARE_ACCOUNT_ID");
-  const project = encodeURIComponent(output.projectName);
+  const projectName = siteProjectName(output.projectName);
+  const project = encodeURIComponent(projectName);
   const projectPath = `accounts/${encodeURIComponent(accountId)}/pages/projects/${project}`;
+  const bindings = Object.fromEntries(
+    output.bindings.map(({ name, sourceNodeId }) => [name, sourceResult(results, sourceNodeId)]),
+  );
+  if (output.files.length === 0) throw new Error("Site output requires at least one source file");
+  const files = output.files.map((file) => {
+    if (file.path.startsWith("/") || file.path.split("/").includes("..")) {
+      throw new Error(`Site file path must be repository-relative: ${file.path}`);
+    }
+    return {
+      path: file.path,
+      content: file.content.replaceAll("__SITE_BINDINGS__", JSON.stringify(bindings)),
+    };
+  });
+  const artifactCommit = await syncArtifactRepository(env, projectName, files);
   const existing = await cloudflareApi(env, projectPath, undefined, true);
   if (existing === undefined) {
     await cloudflareApi(env, `accounts/${encodeURIComponent(accountId)}/pages/projects`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: output.projectName, production_branch: "main" }),
+      body: JSON.stringify({ name: projectName, production_branch: "main" }),
     });
   }
-
-  const bindings = Object.fromEntries(
-    output.bindings.map(({ name, sourceNodeId }) => [name, sourceResult(results, sourceNodeId)]),
-  );
-  if (output.files.length === 0) throw new Error("Site output requires at least one source file");
   const manifest: Record<string, string> = {};
   const form = new FormData();
-  for (const file of output.files) {
-    if (file.path.startsWith("/") || file.path.split("/").includes("..")) {
-      throw new Error(`Site file path must be repository-relative: ${file.path}`);
-    }
-    const content = file.content.replaceAll("__SITE_BINDINGS__", JSON.stringify(bindings));
-    const hash = await sha256(content);
+  for (const file of files) {
+    const hash = await sha256(file.content);
     manifest[`/${file.path}`] = hash;
     const contentType = file.path.endsWith(".html")
       ? "text/html; charset=utf-8"
@@ -538,14 +635,18 @@ async function deploySite(output: SiteOutput, results: NodeResults, env: Env): P
         : file.path.endsWith(".ts") || file.path.endsWith(".js")
           ? "text/javascript; charset=utf-8"
           : "text/plain; charset=utf-8";
-    form.set(hash, new Blob([content], { type: contentType }), hash);
+    form.set(hash, new Blob([file.content], { type: contentType }), hash);
   }
   form.set("manifest", JSON.stringify(manifest));
   const deployment = await cloudflareApi(env, `${projectPath}/deployments`, {
     method: "POST",
     body: form,
   });
-  return { projectName: output.projectName, deployment: deployment?.result ?? null };
+  return {
+    projectName,
+    artifact: { repository: projectName, commit: artifactCommit },
+    deployment: deployment?.result ?? null,
+  };
 }
 
 function generatedSiteOutput(value: JsonValue, configured: SiteOutput): SiteOutput {

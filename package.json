@@ -17,6 +17,7 @@
     "@tisoap/react-flow-smart-edge": "^4.13.1",
     "@xyflow/react": "^12.11.2",
     "effect": "^4.0.0-beta.83",
+    "isomorphic-git": "^1.38.10",
     "jsonc-parser": "^3.3.1",
     "react": "^19.2.7",
     "react-dom": "^19.2.7"
