@@ -158,7 +158,25 @@ function updateWorkflowNodeDetail(
                   subject: "Workflow output",
                 }
               : value === "site"
-                ? { type: "site" as const, projectName: "workflow-site", bindings: [] }
+                ? {
+                    type: "site" as const,
+                    projectName: "workflow-site",
+                    files: [
+                      {
+                        path: "index.html",
+                        content:
+                          '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head><body><main id="app"></main><script type="module" src="/src/main.ts"></script></body></html>',
+                      },
+                      { path: "styles.css", content: "body { font-family: sans-serif; }" },
+                      {
+                        path: "src/main.ts",
+                        content: "document.querySelector('#app')!.textContent = 'Generated site';",
+                      },
+                    ],
+                    runtime: "sandbox" as const,
+                    database: "durable-object" as const,
+                    bindings: [],
+                  }
                 : { type: "text" as const, format: "markdown" as const };
         return { ...node, data: { ...node.data, output } };
       }

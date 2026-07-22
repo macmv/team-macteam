@@ -146,9 +146,7 @@ async function runConnector(
   );
   const connectedBindings = Object.fromEntries(
     document.edges
-      .filter(
-        ({ source, target }) => target === node.id && !explicitlyBoundSources.has(source),
-      )
+      .filter(({ source, target }) => target === node.id && !explicitlyBoundSources.has(source))
       .map(({ source }) => [source, sourceResult(results, source)]),
   );
   const bindings = { ...connectedBindings, ...explicitBindings };

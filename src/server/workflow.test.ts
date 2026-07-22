@@ -50,7 +50,6 @@ const document: WorkflowDocument = {
       position: { x: 100, y: 0 },
       data: {
         label: "AI",
-        description: "",
         model: "@cf/test/model",
         prompt: "Write a report.",
         bindings: [
@@ -71,7 +70,6 @@ const document: WorkflowDocument = {
       position: { x: 200, y: 200 },
       data: {
         label: "AI review",
-        description: "",
         model: "@cf/test/model",
         prompt: "Review the report.",
         bindings: [],
@@ -107,6 +105,9 @@ const document: WorkflowDocument = {
         output: {
           type: "site",
           projectName: "weekly-report",
+          files: [{ path: "index.html", content: "<main>Weekly report</main>" }],
+          runtime: "sandbox",
+          database: "durable-object",
           bindings: [{ name: "report", sourceNodeId: "ai" }],
         },
       },
@@ -184,9 +185,7 @@ describe("WorkflowRunner", () => {
     );
     expect(aiRun).toHaveBeenCalledWith(
       "@cf/test/model",
-      expect.objectContaining({
-        prompt: expect.stringContaining('"ai": "weekly report"'),
-      }),
+      expect.objectContaining({ prompt: expect.stringContaining('"ai": "weekly report"') }),
     );
     expect(send).toHaveBeenCalledWith({
       from: "reports@example.com",

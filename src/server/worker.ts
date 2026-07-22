@@ -68,7 +68,6 @@ async function startWorkflow(request: Request, env: Env): Promise<Response> {
     id: crypto.randomUUID(),
     params: { browserSessionId, source: decoded.success.source },
   });
-  const sessionId = env.BROWSER_SESSION.idFromName(`v1:${browserSessionId}`);
   await env.BROWSER_SESSION.get(sessionId).fetch(
     new Request("https://browser-session/instances", {
       method: "POST",
