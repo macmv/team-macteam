@@ -117,21 +117,62 @@ function WorkflowCanvasEdge(props: EdgeProps) {
   const sourceWidth = sourceNode?.measured?.width ?? sourceNode?.width;
   const sourceHeight = sourceNode?.measured?.height ?? sourceNode?.height;
   const targetWidth = targetNode?.measured?.width ?? targetNode?.width;
-  const endpoints = {
-    sourceX:
-      sourceNode === undefined || sourceWidth === undefined
-        ? props.sourceX
-        : sourceNode.position.x + sourceWidth / 2,
-    sourceY:
-      sourceNode === undefined || sourceHeight === undefined
-        ? props.sourceY
-        : sourceNode.position.y + sourceHeight,
-    targetX:
-      targetNode === undefined || targetWidth === undefined
-        ? props.targetX
-        : targetNode.position.x + targetWidth / 2,
-    targetY: targetNode === undefined ? props.targetY : targetNode.position.y - 6,
-  };
+  const targetHeight = targetNode?.measured?.height ?? targetNode?.height;
+  let sourceX = props.sourceX;
+  let sourceY = props.sourceY;
+  let targetX = props.targetX;
+  let targetY = props.targetY;
+  let sourcePosition = props.sourcePosition;
+  let targetPosition = props.targetPosition;
+  if (
+    sourceNode !== undefined &&
+    targetNode !== undefined &&
+    sourceWidth !== undefined &&
+    sourceHeight !== undefined &&
+    targetWidth !== undefined &&
+    targetHeight !== undefined
+  ) {
+    const sourceCenter = {
+      x: sourceNode.position.x + sourceWidth / 2,
+      y: sourceNode.position.y + sourceHeight / 2,
+    };
+    const targetCenter = {
+      x: targetNode.position.x + targetWidth / 2,
+      y: targetNode.position.y + targetHeight / 2,
+    };
+    const horizontal =
+      Math.abs(targetCenter.x - sourceCenter.x) > Math.abs(targetCenter.y - sourceCenter.y) * 1.5;
+    if (horizontal) {
+      sourceY = sourceCenter.y;
+      targetY = targetCenter.y;
+      if (targetCenter.x > sourceCenter.x) {
+        sourceX = sourceNode.position.x + sourceWidth;
+        targetX = targetNode.position.x - 6;
+        sourcePosition = Position.Right;
+        targetPosition = Position.Left;
+      } else {
+        sourceX = sourceNode.position.x;
+        targetX = targetNode.position.x + targetWidth + 6;
+        sourcePosition = Position.Left;
+        targetPosition = Position.Right;
+      }
+    } else {
+      sourceX = sourceCenter.x;
+      targetX = targetCenter.x;
+      if (targetCenter.y > sourceCenter.y) {
+        sourceY = sourceNode.position.y + sourceHeight;
+        targetY = targetNode.position.y - 6;
+        sourcePosition = Position.Bottom;
+        targetPosition = Position.Top;
+      } else {
+        sourceY = sourceNode.position.y;
+        targetY = targetNode.position.y + targetHeight + 6;
+        sourcePosition = Position.Top;
+        targetPosition = Position.Bottom;
+      }
+    }
+  }
+  const endpoints = { sourceX, sourceY, targetX, targetY };
   const blocked = nodes.some(
     (node) =>
       node.id !== props.source &&
@@ -142,12 +183,7 @@ function WorkflowCanvasEdge(props: EdgeProps) {
         node,
       ),
   );
-  const edgeProps = {
-    ...props,
-    ...endpoints,
-    sourcePosition: Position.Bottom,
-    targetPosition: Position.Top,
-  };
+  const edgeProps = { ...props, ...endpoints, sourcePosition, targetPosition };
   return blocked ? (
     <ObstacleAvoidingEdge
       {...edgeProps}
@@ -207,7 +243,10 @@ function WorkflowEditor({
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
   const [editingConnections, setEditingConnections] = useState(false);
-  const [previewSourceNodeId, setPreviewSourceNodeId] = useState<string>();
+  const [previewNodeId, setPreviewNodeId] = useState<string>();
+  const [registryUpload, setRegistryUpload] = useState<"idle" | "uploading" | "uploaded" | "error">(
+    "idle",
+  );
   const { fitView, screenToFlowPosition } = useReactFlow<FlowNode, WorkflowEdge>();
   const document = Result.isSuccess(parsed) ? parsed.success : undefined;
   const selectedNode = document?.nodes.find(({ id }) => id === selectedNodeId);
@@ -238,6 +277,20 @@ function WorkflowEditor({
       onSourceChange(serializeWorkflowDocument(nextDocument), historyGroup),
     [onSourceChange],
   );
+
+  const uploadToRegistry = async () => {
+    setRegistryUpload("uploading");
+    try {
+      const response = await fetch("/api/registry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source }),
+      });
+      setRegistryUpload(response.ok ? "uploaded" : "error");
+    } catch {
+      setRegistryUpload("error");
+    }
+  };
 
   const onNodesChange = useCallback(
     (changes: Array<NodeChange<FlowNode>>) => {
@@ -293,7 +346,7 @@ function WorkflowEditor({
       );
       updateDocument({ ...document, nodes: [...document.nodes, node] });
       setSelectedNodeId(id);
-      setEditingConnections(type !== "trigger");
+      setEditingConnections(true);
       onShowSourceChange(false);
     },
     [document, onShowSourceChange, screenToFlowPosition, updateDocument],
@@ -331,6 +384,23 @@ function WorkflowEditor({
     setSelectedNodeId(undefined);
   }, [document, selectedNode, updateDocument]);
 
+  useEffect(() => {
+    if (selectedNodeId === undefined) return;
+    const deleteOnKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Delete") return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.matches("input, textarea, select"))
+      )
+        return;
+      event.preventDefault();
+      deleteSelectedNode();
+    };
+    globalThis.document.addEventListener("keydown", deleteOnKeyDown);
+    return () => globalThis.document.removeEventListener("keydown", deleteOnKeyDown);
+  }, [deleteSelectedNode, selectedNodeId]);
+
   const toggleIncomingConnection = useCallback(
     (upstreamNodeId: string) => {
       if (document === undefined || selectedNode === undefined) return;
@@ -354,27 +424,24 @@ function WorkflowEditor({
     [document, selectedNode, updateDocument],
   );
 
-  const pickIncomingConnection = useCallback(
-    (upstreamNodeId: string) => {
+  const pickConnection = useCallback(
+    (otherNodeId: string) => {
       if (document === undefined || selectedNode === undefined) return;
+      const edgeSource = selectedNode.id;
+      const edgeTarget = otherNodeId;
       const exists = document.edges.some(
-        (edge) => edge.source === upstreamNodeId && edge.target === selectedNode.id,
+        (edge) => edge.source === edgeSource && edge.target === edgeTarget,
       );
       if (!exists) {
         updateDocument({
           ...document,
           edges: addEdge(
-            {
-              source: upstreamNodeId,
-              target: selectedNode.id,
-              sourceHandle: null,
-              targetHandle: null,
-            },
+            { source: edgeSource, target: edgeTarget, sourceHandle: null, targetHandle: null },
             [...document.edges],
           ),
         });
       }
-      setPreviewSourceNodeId(undefined);
+      setPreviewNodeId(undefined);
       setEditingConnections(false);
     },
     [document, selectedNode, updateDocument],
@@ -383,14 +450,14 @@ function WorkflowEditor({
   const canvasEdges =
     editingConnections &&
     selectedNodeId !== undefined &&
-    previewSourceNodeId !== undefined &&
-    previewSourceNodeId !== selectedNodeId
+    previewNodeId !== undefined &&
+    previewNodeId !== selectedNodeId
       ? [
           ...(document?.edges ?? []),
           {
             id: "connection-preview",
-            source: previewSourceNodeId,
-            target: selectedNodeId,
+            source: selectedNodeId,
+            target: previewNodeId,
             className: "connection-preview",
             animated: true,
           },
@@ -466,28 +533,27 @@ function WorkflowEditor({
                 selectedNodeId !== undefined &&
                 node.id !== selectedNodeId
               ) {
-                pickIncomingConnection(node.id);
+                pickConnection(node.id);
                 return;
               }
               setSelectedNodeId(node.id);
               setEditingConnections(false);
-              setPreviewSourceNodeId(undefined);
+              setPreviewNodeId(undefined);
               onShowSourceChange(false);
             }}
             onNodeContextMenu={(event, node) => {
               event.preventDefault();
-              if (node.data.workflowNode.type === "trigger") return;
               setSelectedNodeId(node.id);
-              setPreviewSourceNodeId(undefined);
+              setPreviewNodeId(undefined);
               setEditingConnections(true);
               onShowAssistantChange(false);
               onShowSourceChange(false);
             }}
             onNodeMouseEnter={(_event, node) => {
-              if (editingConnections && node.id !== selectedNodeId) setPreviewSourceNodeId(node.id);
+              if (editingConnections && node.id !== selectedNodeId) setPreviewNodeId(node.id);
             }}
             onNodeMouseLeave={(_event, node) => {
-              if (previewSourceNodeId === node.id) setPreviewSourceNodeId(undefined);
+              if (previewNodeId === node.id) setPreviewNodeId(undefined);
             }}
             fitView
             minZoom={0.25}
@@ -506,7 +572,7 @@ function WorkflowEditor({
             {editingConnections && selectedNode !== undefined && (
               <ReactFlowPanel position="top-center">
                 <div className="connection-picking-hint">
-                  Pick a block to connect into <strong>{selectedNode.data.label}</strong>
+                  Pick the next block after <strong>{selectedNode.data.label}</strong>
                 </div>
               </ReactFlowPanel>
             )}
@@ -814,7 +880,23 @@ function WorkflowEditor({
                 {Result.isSuccess(parsed) ? "Valid" : "Invalid"}
               </i>
             </div>
-            <p className="panel__hint">Edit the document directly or use the canvas.</p>
+            <div className="source__actions">
+              <p className="panel__hint">Edit the document directly or use the canvas.</p>
+              <button
+                className="source__upload-button"
+                disabled={!Result.isSuccess(parsed) || registryUpload === "uploading"}
+                type="button"
+                onClick={() => void uploadToRegistry()}
+              >
+                {registryUpload === "uploading"
+                  ? "Uploading..."
+                  : registryUpload === "uploaded"
+                    ? "Uploaded"
+                    : registryUpload === "error"
+                      ? "Retry upload"
+                      : "Upload to R2"}
+              </button>
+            </div>
             <textarea
               aria-label="Workflow JSONC source"
               className="source__editor"

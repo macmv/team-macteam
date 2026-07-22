@@ -1292,6 +1292,37 @@ button {
   color: #b42318;
 }
 
+.source__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.source__actions .panel__hint {
+  margin: 0;
+}
+
+.source__upload-button {
+  flex: none;
+  border: 1px solid #111111;
+  background: #111111;
+  color: #ffffff;
+  padding: 7px 10px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.source__upload-button:hover:not(:disabled) {
+  background: #ffffff;
+  color: #111111;
+}
+
+.source__upload-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 .source__editor {
   width: 100%;
   min-height: 0;
