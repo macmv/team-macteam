@@ -323,7 +323,11 @@ describe("WorkflowRunner", () => {
 
     const result = await runner.run(
       {
-        payload: { browserSessionId: "browser-id", source: JSON.stringify(cyclicDocument) },
+        payload: {
+          browserSessionId: "browser-id",
+          source: JSON.stringify(cyclicDocument),
+          payload: null,
+        },
         timestamp: new Date(),
         instanceId: "instance-id",
         workflowName: "workflow-runner",
@@ -382,7 +386,11 @@ describe("WorkflowRunner", () => {
     await expect(
       runner.run(
         {
-          payload: { browserSessionId: "browser-id", source: JSON.stringify(invalidDocument) },
+          payload: {
+            browserSessionId: "browser-id",
+            source: JSON.stringify(invalidDocument),
+            payload: null,
+          },
           timestamp: new Date(),
           instanceId: "instance-id",
           workflowName: "workflow-runner",
