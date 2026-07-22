@@ -7,9 +7,13 @@ import {
   Controls,
   Panel as ReactFlowPanel,
   MarkerType,
+  Position,
   ReactFlow,
   ReactFlowProvider,
+  StraightEdge,
+  useNodes,
   useReactFlow,
+  type EdgeProps,
   type EdgeChange,
   type NodeChange,
   type OnNodeDrag,
@@ -60,8 +64,93 @@ const NODE_TYPES = {
   output: StepNode,
 } as const;
 
-const SmartWorkflowEdge = createSmartEdge("straight", { gridRatio: 10, nodePadding: 16 });
-const EDGE_TYPES = { smart: SmartWorkflowEdge } as const;
+const ObstacleAvoidingEdge = createSmartEdge("straight", { gridRatio: 10, nodePadding: 16 });
+
+function segmentIntersectsNode(
+  source: { readonly x: number; readonly y: number },
+  target: { readonly x: number; readonly y: number },
+  node: FlowNode,
+): boolean {
+  const width = node.measured?.width ?? node.width ?? 0;
+  const height = node.measured?.height ?? node.height ?? 0;
+  if (width === 0 || height === 0) return false;
+  const padding = 16;
+  const bounds = {
+    left: node.position.x - padding,
+    right: node.position.x + width + padding,
+    top: node.position.y - padding,
+    bottom: node.position.y + height + padding,
+  };
+  let entry = 0;
+  let exit = 1;
+
+  for (const [start, delta, minimum, maximum] of [
+    [source.x, target.x - source.x, bounds.left, bounds.right],
+    [source.y, target.y - source.y, bounds.top, bounds.bottom],
+  ] as const) {
+    if (delta === 0) {
+      if (start < minimum || start > maximum) return false;
+      continue;
+    }
+    const first = (minimum - start) / delta;
+    const second = (maximum - start) / delta;
+    entry = Math.max(entry, Math.min(first, second));
+    exit = Math.min(exit, Math.max(first, second));
+    if (entry > exit) return false;
+  }
+  return true;
+}
+
+function WorkflowCanvasEdge(props: EdgeProps) {
+  const nodes = useNodes<FlowNode>();
+  const sourceNode = nodes.find(({ id }) => id === props.source);
+  const targetNode = nodes.find(({ id }) => id === props.target);
+  const sourceWidth = sourceNode?.measured?.width ?? sourceNode?.width;
+  const sourceHeight = sourceNode?.measured?.height ?? sourceNode?.height;
+  const targetWidth = targetNode?.measured?.width ?? targetNode?.width;
+  const endpoints = {
+    sourceX:
+      sourceNode === undefined || sourceWidth === undefined
+        ? props.sourceX
+        : sourceNode.position.x + sourceWidth / 2,
+    sourceY:
+      sourceNode === undefined || sourceHeight === undefined
+        ? props.sourceY
+        : sourceNode.position.y + sourceHeight,
+    targetX:
+      targetNode === undefined || targetWidth === undefined
+        ? props.targetX
+        : targetNode.position.x + targetWidth / 2,
+    targetY: targetNode === undefined ? props.targetY : targetNode.position.y - 6,
+  };
+  const blocked = nodes.some(
+    (node) =>
+      node.id !== props.source &&
+      node.id !== props.target &&
+      segmentIntersectsNode(
+        { x: endpoints.sourceX, y: endpoints.sourceY },
+        { x: endpoints.targetX, y: endpoints.targetY },
+        node,
+      ),
+  );
+  const edgeProps = {
+    ...props,
+    ...endpoints,
+    sourcePosition: Position.Bottom,
+    targetPosition: Position.Top,
+  };
+  return blocked ? (
+    <ObstacleAvoidingEdge
+      {...edgeProps}
+      data={edgeProps.data ?? {}}
+      type={edgeProps.type ?? "smart"}
+    />
+  ) : (
+    <StraightEdge {...edgeProps} />
+  );
+}
+
+const EDGE_TYPES = { smart: WorkflowCanvasEdge } as const;
 const DEFAULT_EDGE_OPTIONS = {
   type: "smart",
   markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: "#111111" },
@@ -101,6 +190,7 @@ function WorkflowEditor({
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
   const [editingConnections, setEditingConnections] = useState(false);
+  const [previewSourceNodeId, setPreviewSourceNodeId] = useState<string>();
   const { fitView, screenToFlowPosition } = useReactFlow<FlowNode, WorkflowEdge>();
   const document = Result.isSuccess(parsed) ? parsed.success : undefined;
   const selectedNode = document?.nodes.find(({ id }) => id === selectedNodeId);
@@ -240,6 +330,49 @@ function WorkflowEditor({
     [document, selectedNode, updateDocument],
   );
 
+  const pickIncomingConnection = useCallback(
+    (upstreamNodeId: string) => {
+      if (document === undefined || selectedNode === undefined) return;
+      const exists = document.edges.some(
+        (edge) => edge.source === upstreamNodeId && edge.target === selectedNode.id,
+      );
+      if (!exists) {
+        updateDocument({
+          ...document,
+          edges: addEdge(
+            {
+              source: upstreamNodeId,
+              target: selectedNode.id,
+              sourceHandle: null,
+              targetHandle: null,
+            },
+            [...document.edges],
+          ),
+        });
+      }
+      setPreviewSourceNodeId(undefined);
+      setEditingConnections(false);
+    },
+    [document, selectedNode, updateDocument],
+  );
+
+  const canvasEdges =
+    editingConnections &&
+    selectedNodeId !== undefined &&
+    previewSourceNodeId !== undefined &&
+    previewSourceNodeId !== selectedNodeId
+      ? [
+          ...(document?.edges ?? []),
+          {
+            id: "connection-preview",
+            source: previewSourceNodeId,
+            target: selectedNodeId,
+            className: "connection-preview",
+            animated: true,
+          },
+        ]
+      : [...(document?.edges ?? [])];
+
   return (
     <div className="builder">
       <aside className="palette panel">
@@ -285,8 +418,9 @@ function WorkflowEditor({
           </div>
         ) : (
           <ReactFlow<FlowNode, WorkflowEdge>
+            className={editingConnections ? "is-picking-connection" : undefined}
             nodes={flowNodes}
-            edges={[...document.edges]}
+            edges={canvasEdges}
             nodeTypes={NODE_TYPES}
             deleteKeyCode={null}
             edgeTypes={EDGE_TYPES}
@@ -300,9 +434,33 @@ function WorkflowEditor({
               event.dataTransfer.dropEffect = "move";
             }}
             onNodeClick={(_event, node) => {
+              if (
+                editingConnections &&
+                selectedNodeId !== undefined &&
+                node.id !== selectedNodeId
+              ) {
+                pickIncomingConnection(node.id);
+                return;
+              }
               setSelectedNodeId(node.id);
               setEditingConnections(false);
+              setPreviewSourceNodeId(undefined);
               onShowSourceChange(false);
+            }}
+            onNodeContextMenu={(event, node) => {
+              event.preventDefault();
+              if (node.data.workflowNode.type === "trigger") return;
+              setSelectedNodeId(node.id);
+              setPreviewSourceNodeId(undefined);
+              setEditingConnections(true);
+              onShowAssistantChange(false);
+              onShowSourceChange(false);
+            }}
+            onNodeMouseEnter={(_event, node) => {
+              if (editingConnections && node.id !== selectedNodeId) setPreviewSourceNodeId(node.id);
+            }}
+            onNodeMouseLeave={(_event, node) => {
+              if (previewSourceNodeId === node.id) setPreviewSourceNodeId(undefined);
             }}
             fitView
             minZoom={0.25}
@@ -310,6 +468,13 @@ function WorkflowEditor({
           >
             <Background color="#d4d4d4" gap={24} size={1} variant={BackgroundVariant.Dots} />
             <Controls showInteractive={false} />
+            {editingConnections && selectedNode !== undefined && (
+              <ReactFlowPanel position="top-center">
+                <div className="connection-picking-hint">
+                  Pick a block to connect into <strong>{selectedNode.data.label}</strong>
+                </div>
+              </ReactFlowPanel>
+            )}
             <ReactFlowPanel position="bottom-center">
               <button
                 aria-label="Center workflow"
