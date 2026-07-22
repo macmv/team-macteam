@@ -827,11 +827,7 @@ function WorkflowEditor({
                 </SettingField>
               </>
             )}
-            <button
-              className="delete-button"
-              type="button"
-              onClick={confirmDeleteSelectedNode}
-            >
+            <button className="delete-button" type="button" onClick={confirmDeleteSelectedNode}>
               {deleteConfirmationNodeId === selectedNode.id ? "Confirm delete" : "Delete this step"}
             </button>
           </div>
