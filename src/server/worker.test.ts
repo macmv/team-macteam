@@ -1,15 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("cloudflare:workers", () => ({ WorkflowEntrypoint: class {} }));
+
 import worker, { type Env } from "./worker.ts";
 
 function createEnv() {
   const fetch = vi.fn(() => Promise.resolve(Response.json({ state: null })));
   const get = vi.fn(() => ({ fetch }));
   const idFromName = vi.fn((name: string) => name as unknown as DurableObjectId);
+  const create = vi.fn(() => Promise.resolve({ id: "workflow-123" }));
   const env = {
     ASSETS: { fetch: () => Promise.resolve(new Response("client")) },
     BROWSER_SESSION: { idFromName, get },
+    WORKFLOW: { create },
   } as unknown as Env;
-  return { env, fetch, get, idFromName };
+  return { env, fetch, get, idFromName, create };
 }
 
 describe("worker", () => {
@@ -56,5 +61,36 @@ describe("worker", () => {
 
     expect(idFromName).toHaveBeenCalledWith(`v1:${browserId}`);
     expect(response.headers.has("Set-Cookie")).toBe(false);
+  });
+
+  it("starts a workflow from a POST request", async () => {
+    const { env, create } = createEnv();
+    const browserId = "b67e5500-10b1-4af9-8420-1c5d2b42ab09";
+    const response = await worker.fetch(
+      new Request("https://example.com/api/workflows", {
+        method: "POST",
+        headers: { Cookie: `__Host-team_browser=${browserId}` },
+        body: JSON.stringify({ action: "send-email" }),
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(202);
+    await expect(response.json()).resolves.toEqual({ instanceId: "workflow-123" });
+    expect(create).toHaveBeenCalledWith({
+      id: expect.any(String),
+      params: { browserSessionId: browserId, payload: { action: "send-email" } },
+    });
+  });
+
+  it("rejects an invalid workflow request body", async () => {
+    const { env, create } = createEnv();
+    const response = await worker.fetch(
+      new Request("https://example.com/api/workflows", { method: "POST", body: "{" }),
+      env,
+    );
+
+    expect(response.status).toBe(400);
+    expect(create).not.toHaveBeenCalled();
   });
 });

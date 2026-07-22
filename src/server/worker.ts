@@ -1,11 +1,15 @@
 const BROWSER_COOKIE = "__Host-team_browser";
 
+export { WorkflowRunner } from "./workflow.ts";
+import type { JsonValue, WorkflowRequest } from "./workflow.ts";
+
 type AssetsBinding = { fetch(request: Request): Promise<Response> };
 type BrowserSessionNamespace = DurableObjectNamespace;
 
 export type Env = {
   readonly ASSETS: AssetsBinding;
   readonly BROWSER_SESSION: BrowserSessionNamespace;
+  readonly WORKFLOW: Workflow<WorkflowRequest>;
 };
 
 function readCookie(request: Request, name: string): string | undefined {
@@ -20,6 +24,27 @@ function readCookie(request: Request, name: string): string | undefined {
 
 function browserCookie(browserId: string): string {
   return `${BROWSER_COOKIE}=${browserId}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+}
+
+async function startWorkflow(request: Request, env: Env): Promise<Response> {
+  let payload: JsonValue;
+  try {
+    payload = await request.json<JsonValue>();
+  } catch {
+    return Response.json({ error: "Request body must be valid JSON" }, { status: 400 });
+  }
+
+  const existingBrowserId = readCookie(request, BROWSER_COOKIE);
+  const browserSessionId = existingBrowserId ?? crypto.randomUUID();
+  const instance = await env.WORKFLOW.create({
+    id: crypto.randomUUID(),
+    params: { browserSessionId, payload },
+  });
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (existingBrowserId === undefined)
+    headers.append("Set-Cookie", browserCookie(browserSessionId));
+
+  return new Response(JSON.stringify({ instanceId: instance.id }), { status: 202, headers });
 }
 
 async function handleBrowserSession(request: Request, env: Env): Promise<Response> {
@@ -77,6 +102,13 @@ export default {
 
     if (url.pathname === "/api/browser-session") {
       return handleBrowserSession(request, env);
+    }
+
+    if (url.pathname === "/api/workflows") {
+      if (request.method !== "POST") {
+        return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+      }
+      return startWorkflow(request, env);
     }
 
     return env.ASSETS.fetch(request);

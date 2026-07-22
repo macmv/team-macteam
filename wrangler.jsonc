@@ -14,6 +14,9 @@
     "not_found_handling": "single-page-application",
   },
   "observability": { "enabled": true },
+  "workflows": [
+    { "name": "workflow-runner", "binding": "WORKFLOW", "class_name": "WorkflowRunner" },
+  ],
   "durable_objects": {
     "bindings": [{ "name": "BROWSER_SESSION", "class_name": "BrowserSession" }],
   },
