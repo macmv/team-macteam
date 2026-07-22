@@ -361,22 +361,26 @@ describe("WorkflowRunner", () => {
     expect(actionUpdates.filter(({ nodeId }) => nodeId === "decide")).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          aiMessages: [
+          logs: expect.arrayContaining([
             expect.objectContaining({
+              type: "ai-chat",
               role: "user",
               content: expect.stringContaining("Possible outputs:"),
             }),
-            { role: "assistant", content: '{"nextInstanceId":"loop"}' },
-          ],
+            { type: "ai-chat", role: "assistant", content: '{"nextInstanceId":"loop"}' },
+            { type: "decision", nextInstanceId: "loop" },
+          ]),
         }),
         expect.objectContaining({
-          aiMessages: [
+          logs: expect.arrayContaining([
             expect.objectContaining({
+              type: "ai-chat",
               role: "user",
               content: expect.stringContaining("Possible outputs:"),
             }),
-            { role: "assistant", content: '{"nextInstanceId":"done"}' },
-          ],
+            { type: "ai-chat", role: "assistant", content: '{"nextInstanceId":"done"}' },
+            { type: "decision", nextInstanceId: "done" },
+          ]),
         }),
       ]),
     );
@@ -391,7 +395,7 @@ describe("WorkflowRunner", () => {
     );
   });
 
-  it("includes the decider response when it is not valid JSON", async () => {
+  it("does not include the decider response in invalid JSON errors", async () => {
     const invalidDocument: WorkflowDocument = {
       schemaVersion: 1,
       name: "Invalid JSON decision",
@@ -432,7 +436,7 @@ describe("WorkflowRunner", () => {
         },
         step,
       ),
-    ).rejects.toThrow("Decider decide did not return valid JSON. Response: I choose allowed.");
+    ).rejects.toThrow(/^Decider decide did not return valid JSON$/u);
   });
 
   it("fails when a decider returns an instance ID that is not an outgoing choice", async () => {

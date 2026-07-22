@@ -18,7 +18,7 @@ import {
   type WorkersObservabilityInput,
 } from "../shared/workflow-schema.ts";
 import type { Env } from "./worker.ts";
-import type { WorkflowActionRecord, WorkflowAiMessage } from "./worker.ts";
+import type { WorkflowActionLog, WorkflowActionRecord } from "./worker.ts";
 import { buildConnectorPrompt } from "./connector-prompt.ts";
 
 export type JsonValue =
@@ -37,7 +37,7 @@ export type WorkflowRequest = {
 };
 
 type NodeResults = Record<string, JsonValue>;
-type RecordAiExchange = (messages: ReadonlyArray<WorkflowAiMessage>) => void;
+type EmitLog = (log: WorkflowActionLog) => void;
 
 const REMOTE_STEP = {
   retries: { limit: 3, delay: "2 seconds", backoff: "exponential" },
@@ -211,7 +211,7 @@ async function runConnector(
   document: WorkflowDocument,
   results: NodeResults,
   env: Env,
-  recordExchange: RecordAiExchange,
+  emitLog: EmitLog,
 ): Promise<JsonValue> {
   const explicitBindings = Object.fromEntries(
     node.data.bindings.map(({ name, sourceNodeId, selector }) => [
@@ -229,6 +229,8 @@ async function runConnector(
   );
   const bindings = { ...connectedBindings, ...explicitBindings };
   const prompt = `${buildConnectorPrompt(document, node)}\n\nBindings:\n${JSON.stringify(bindings, null, 2)}`;
+  emitLog({ type: "message", message: `Invoking ${node.data.model}` });
+  emitLog({ type: "ai-chat", role: "user", content: prompt });
   if (node.data.model === AI_GATEWAY_AUTO_MODEL) {
     const response = await env.AI.gateway("default").run({
       provider: "compat",
@@ -238,20 +240,16 @@ async function runConnector(
     });
     const body = await responseJson(response, "AI Gateway dynamic route");
     const result = aiGatewayResult(body);
-    recordExchange([
-      { role: "user", content: prompt },
-      { role: "assistant", content: aiMessageContent(result) },
-    ]);
+    emitLog({ type: "ai-chat", role: "assistant", content: aiMessageContent(result) });
+    emitLog({ type: "message", message: "Connector completed" });
     return result;
   }
   const response = (await env.AI.run(node.data.model, { prompt })) as Record<string, unknown>;
   const result = (
     typeof response.response === "string" ? response.response : response
   ) as JsonValue;
-  recordExchange([
-    { role: "user", content: prompt },
-    { role: "assistant", content: aiMessageContent(result) },
-  ]);
+  emitLog({ type: "ai-chat", role: "assistant", content: aiMessageContent(result) });
+  emitLog({ type: "message", message: "Connector completed" });
   return result;
 }
 
@@ -272,7 +270,7 @@ async function runDecider(
   document: WorkflowDocument,
   results: NodeResults,
   env: Env,
-  recordExchange: RecordAiExchange,
+  emitLog: EmitLog,
 ): Promise<string> {
   const choices = document.edges
     .filter(({ source }) => source === node.id)
@@ -289,6 +287,8 @@ Possible outputs:
 ${JSON.stringify(choices, null, 2)}
 
 Your entire response must be a single valid JSON object using exactly this shape: {"nextInstanceId":"<instanceId>"}. The value must be one of the instanceId values listed in Possible outputs. Emit only the raw JSON object: no Markdown, no code fences, no commentary, and no text before or after the JSON.`;
+  emitLog({ type: "message", message: `Invoking ${node.data.model} for a decision` });
+  emitLog({ type: "ai-chat", role: "user", content: prompt });
   const response = (await env.AI.run(node.data.model, { prompt })) as unknown;
   const body =
     response !== null &&
@@ -297,19 +297,13 @@ Your entire response must be a single valid JSON object using exactly this shape
     "response" in response
       ? (response as { response: unknown }).response
       : response;
-  recordExchange([
-    { role: "user", content: prompt },
-    { role: "assistant", content: aiMessageContent(body) },
-  ]);
+  emitLog({ type: "ai-chat", role: "assistant", content: aiMessageContent(body) });
 
   let decision: unknown;
   try {
     decision = typeof body === "string" ? JSON.parse(body) : body;
   } catch {
-    const responseText = typeof body === "string" ? body : JSON.stringify(body);
-    throw new Error(
-      `Decider ${node.id} did not return valid JSON.`,
-    );
+    throw new Error(`Decider ${node.id} did not return valid JSON`);
   }
   const nextInstanceId =
     decision !== null &&
@@ -324,6 +318,8 @@ Your entire response must be a single valid JSON object using exactly this shape
   ) {
     throw new Error(`Decider ${node.id} returned an invalid next instance ID`);
   }
+  emitLog({ type: "decision", nextInstanceId });
+  emitLog({ type: "message", message: `Selected ${nextInstanceId}` });
   return nextInstanceId;
 }
 
@@ -541,8 +537,8 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
         nodeType: node.type,
         label: node.data.label,
       } as const;
-      const aiMessages: WorkflowAiMessage[] = [];
-      const recordExchange: RecordAiExchange = (messages) => aiMessages.push(...messages);
+      const logs: WorkflowActionLog[] = [];
+      const emitLog: EmitLog = (log) => logs.push(log);
       await recordAction(this.env, event.payload.browserSessionId, event.instanceId, {
         ...baseAction,
         status: "queued",
@@ -568,17 +564,11 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
                 result = await runInput(node, this.env);
                 break;
               case "connector":
-                result = await runConnector(node, document, results, this.env, recordExchange);
+                result = await runConnector(node, document, results, this.env, emitLog);
                 break;
               case "decider":
                 result = {
-                  nextInstanceId: await runDecider(
-                    node,
-                    document,
-                    results,
-                    this.env,
-                    recordExchange,
-                  ),
+                  nextInstanceId: await runDecider(node, document, results, this.env, emitLog),
                 };
                 break;
               case "output":
@@ -594,7 +584,7 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
             status: "failed",
             completedAt: new Date().toISOString(),
             error: cause instanceof Error ? cause.message : String(cause),
-            ...(aiMessages.length > 0 ? { aiMessages } : {}),
+            ...(logs.length > 0 ? { logs } : {}),
           });
           throw cause;
         });
@@ -602,7 +592,7 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
         ...baseAction,
         status: "completed",
         completedAt: new Date().toISOString(),
-        ...(aiMessages.length > 0 ? { aiMessages } : {}),
+        ...(logs.length > 0 ? { logs } : {}),
       });
       return JSON.parse(resultJson) as JsonValue;
     };

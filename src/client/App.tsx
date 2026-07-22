@@ -959,32 +959,33 @@ type WorkflowInstance = {
     readonly startedAt?: string;
     readonly completedAt?: string;
     readonly error?: string;
-    readonly aiMessages?: ReadonlyArray<{
-      readonly role: "user" | "assistant";
-      readonly content: string;
-    }>;
+    readonly logs?: ReadonlyArray<
+      | { readonly type: "message"; readonly message: string }
+      | { readonly type: "ai-chat"; readonly role: "user" | "assistant"; readonly content: string }
+      | { readonly type: "decision"; readonly nextInstanceId: string }
+    >;
   }>;
 };
 
 function ActionTimeline({
   actions,
   compact = false,
-  selectedNodeId,
+  selectedActionId,
   onSelect,
 }: {
   readonly actions: WorkflowInstance["actions"];
   readonly compact?: boolean;
-  readonly selectedNodeId?: string | undefined;
-  readonly onSelect?: (nodeId: string) => void;
+  readonly selectedActionId?: string | undefined;
+  readonly onSelect?: (actionId: string) => void;
 }) {
   if (!actions?.length) return <p className="action-history__empty">No steps have run yet.</p>;
   return (
     <ol className={compact ? "action-timeline action-timeline--compact" : "action-timeline"}>
       {actions.map((action) => (
         <li
-          className={`action-card action-card--${action.status}${selectedNodeId === action.nodeId ? " is-selected" : ""}${onSelect === undefined ? "" : " is-clickable"}`}
+          className={`action-card action-card--${action.status}${selectedActionId === action.id ? " is-selected" : ""}${onSelect === undefined ? "" : " is-clickable"}`}
           key={action.id}
-          onClick={onSelect === undefined ? undefined : () => onSelect(action.nodeId)}
+          onClick={onSelect === undefined ? undefined : () => onSelect(action.id)}
         >
           <span>#{action.invocation + 1}</span>
           <strong>{action.label}</strong>
@@ -1002,7 +1003,7 @@ function ActionTimeline({
 function InstancesPage() {
   const [instances, setInstances] = useState<ReadonlyArray<WorkflowInstance>>([]);
   const [selectedId, setSelectedId] = useState<string>();
-  const [selectedNodeId, setSelectedNodeId] = useState<string>();
+  const [selectedActionId, setSelectedActionId] = useState<string>();
   const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
@@ -1029,7 +1030,7 @@ function InstancesPage() {
   }, []);
 
   const selected = instances.find(({ id }) => id === selectedId);
-  const selectedNodeActions = selected?.actions?.filter(({ nodeId }) => nodeId === selectedNodeId);
+  const selectedAction = selected?.actions?.find(({ id }) => id === selectedActionId);
   return (
     <main className="instances-page">
       <section className="instances-list">
@@ -1055,7 +1056,7 @@ function InstancesPage() {
                   type="button"
                   onClick={() => {
                     setSelectedId(instance.id);
-                    setSelectedNodeId(undefined);
+                    setSelectedActionId(undefined);
                   }}
                 >
                   <i className={`status-dot status-dot--${instance.status}`} />
@@ -1069,10 +1070,10 @@ function InstancesPage() {
                   <ActionTimeline
                     actions={instance.actions}
                     compact
-                    selectedNodeId={instance.id === selectedId ? selectedNodeId : undefined}
-                    onSelect={(nodeId) => {
+                    selectedActionId={instance.id === selectedId ? selectedActionId : undefined}
+                    onSelect={(actionId) => {
                       setSelectedId(instance.id);
-                      setSelectedNodeId(nodeId);
+                      setSelectedActionId(actionId);
                     }}
                   />
                 </div>
@@ -1089,22 +1090,22 @@ function InstancesPage() {
           </div>
         ) : (
           <div className="instance-detail__content">
-            <span>{selectedNodeId === undefined ? "Instance" : "AI chat history"}</span>
+            <span>{selectedActionId === undefined ? "Instance" : "Node logs"}</span>
             <h2>
-              {selectedNodeId === undefined
+              {selectedActionId === undefined
                 ? selected.id
-                : (selectedNodeActions?.[0]?.label ?? selectedNodeId)}
+                : (selectedAction?.label ?? selectedActionId)}
             </h2>
-            {selectedNodeId !== undefined && (
+            {selectedActionId !== undefined && (
               <button
                 className="instance-detail__back"
                 type="button"
-                onClick={() => setSelectedNodeId(undefined)}
+                onClick={() => setSelectedActionId(undefined)}
               >
                 ← Instance overview
               </button>
             )}
-            {selectedNodeId === undefined ? (
+            {selectedActionId === undefined ? (
               <>
                 <dl>
                   <dt>Status</dt>
@@ -1121,29 +1122,40 @@ function InstancesPage() {
                   <pre>{JSON.stringify(selected.output ?? selected.error, null, 2)}</pre>
                 )}
               </>
-            ) : selectedNodeActions?.some(({ aiMessages }) => aiMessages?.length) ? (
+            ) : selectedAction?.logs?.length ? (
               <div className="node-chat-history">
-                {selectedNodeActions.map((action) =>
-                  action.aiMessages?.map((message, index) => (
+                {selectedAction.logs.map((log, index) =>
+                  log.type === "ai-chat" ? (
                     <article
-                      className={`node-chat-message node-chat-message--${message.role}`}
-                      key={`${action.id}:${index}`}
+                      className={`node-chat-message node-chat-message--${log.role}`}
+                      key={`${selectedAction.id}:${index}`}
                     >
                       <small>
-                        {message.role === "user" ? "Prompt" : "Response"} · run #
-                        {action.invocation + 1}
+                        {log.role === "user" ? "Prompt" : "Response"} · run #
+                        {selectedAction.invocation + 1}
                       </small>
-                      <pre>{message.content}</pre>
+                      <pre>{log.content}</pre>
                     </article>
-                  )),
+                  ) : (
+                    <article
+                      className={`node-log-entry node-log-entry--${log.type}`}
+                      key={`${selectedAction.id}:${index}`}
+                    >
+                      <small>
+                        {log.type} · run #{selectedAction.invocation + 1}
+                      </small>
+                      <strong>
+                        {log.type === "decision" ? `Selected ${log.nextInstanceId}` : log.message}
+                      </strong>
+                    </article>
+                  ),
                 )}
               </div>
             ) : (
               <p className="node-chat-empty">
-                {selectedNodeActions?.[0]?.nodeType === "connector" ||
-                selectedNodeActions?.[0]?.nodeType === "decider"
-                  ? "No AI messages were recorded for this run. New runs will include them."
-                  : "This node does not make an AI request."}
+                {selectedAction?.nodeType === "connector" || selectedAction?.nodeType === "decider"
+                  ? "No logs were recorded for this run. New runs will include them."
+                  : "This node does not emit connector logs."}
               </p>
             )}
           </div>
