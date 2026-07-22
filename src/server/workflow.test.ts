@@ -278,7 +278,12 @@ describe("WorkflowRunner", () => {
           id: "decide",
           type: "decider",
           position: { x: 100, y: 0 },
-          data: { label: "Choose", model: "@cf/test/model", prompt: "Choose a route." },
+          data: {
+            label: "Choose",
+            description: "",
+            model: "@cf/test/model",
+            prompt: "Choose a route.",
+          },
         },
         {
           id: "loop",
@@ -404,7 +409,12 @@ describe("WorkflowRunner", () => {
           id: "decide",
           type: "decider",
           position: { x: 0, y: 0 },
-          data: { label: "Choose", model: "@cf/test/model", prompt: "Choose." },
+          data: {
+            label: "Choose",
+            description: "Choose an allowed output.",
+            model: "@cf/test/model",
+            prompt: "Choose.",
+          },
         },
         {
           id: "allowed",
@@ -448,7 +458,7 @@ describe("WorkflowRunner", () => {
           id: "decide",
           type: "decider",
           position: { x: 0, y: 0 },
-          data: { label: "Choose", model: "@cf/test/model", prompt: "Choose." },
+          data: { label: "Choose", description: "", model: "@cf/test/model", prompt: "Choose." },
         },
         {
           id: "allowed",

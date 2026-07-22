@@ -88,6 +88,10 @@ const AI_MODELS = [
   "@cf/mistralai/mistral-small-3.1-24b-instruct",
 ] as const;
 
+function modelDisplayName(model: string): string {
+  return model === AI_GATEWAY_AUTO_MODEL ? "Cloudflare AI Gateway" : model.replace("@cf/", "");
+}
+
 function isWorkflowNodeType(value: string): value is WorkflowNode["type"] {
   return PALETTE.some(({ type }) => type === value);
 }
@@ -143,6 +147,14 @@ function WorkflowEditor({
   const [deleteConfirmationNodeId, setDeleteConfirmationNodeId] = useState<string>();
   const [editingConnections, setEditingConnections] = useState(false);
   const [previewNodeId, setPreviewNodeId] = useState<string>();
+  const [draggedNodeType, setDraggedNodeType] = useState<WorkflowNode["type"]>();
+  const [placementNodeType, setPlacementNodeType] = useState<WorkflowNode["type"]>();
+  const [dropPreview, setDropPreview] = useState<{
+    readonly type: WorkflowNode["type"];
+    readonly position: { readonly x: number; readonly y: number };
+  }>();
+  const [undoToast, setUndoToast] = useState<{ readonly id: number; readonly message: string }>();
+  const canvasRef = useRef<HTMLElement>(null);
   const [registryUpload, setRegistryUpload] = useState<"idle" | "uploading" | "uploaded" | "error">(
     "idle",
   );
@@ -176,6 +188,16 @@ function WorkflowEditor({
       onSourceChange(serializeWorkflowDocument(nextDocument), historyGroup),
     [onSourceChange],
   );
+
+  const showUndoToast = useCallback((message: string) => {
+    setUndoToast({ id: Date.now(), message });
+  }, []);
+
+  useEffect(() => {
+    if (undoToast === undefined) return;
+    const timeout = globalThis.setTimeout(() => setUndoToast(undefined), 4000);
+    return () => globalThis.clearTimeout(timeout);
+  }, [undoToast]);
 
   const uploadToRegistry = async () => {
     setRegistryUpload("uploading");
@@ -227,29 +249,38 @@ function WorkflowEditor({
         ...document,
         edges: applyEdgeChanges(persistedChanges, [...document.edges]),
       });
+      showUndoToast("Connection deleted");
     },
-    [document, updateDocument],
+    [document, showUndoToast, updateDocument],
   );
 
-  const onDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      event.preventDefault();
+  const placeNode = useCallback(
+    (type: WorkflowNode["type"], position: { readonly x: number; readonly y: number }) => {
       if (document === undefined) return;
-      const type = event.dataTransfer.getData("application/workflow-step");
-      if (!isWorkflowNodeType(type)) return;
       const id = `${type}-${crypto.randomUUID().slice(0, 8)}`;
-      const node = makeWorkflowNode(
-        type,
-        id,
-        screenToFlowPosition({ x: event.clientX, y: event.clientY }),
-      );
+      const node = makeWorkflowNode(type, id, position);
       updateDocument({ ...document, nodes: [...document.nodes, node] });
+      showUndoToast("Block added");
       setSelectedEdgeId(undefined);
       setSelectedNodeId(id);
       setEditingConnections(true);
       onShowSourceChange(false);
     },
-    [document, onShowSourceChange, screenToFlowPosition, updateDocument],
+    [document, onShowSourceChange, showUndoToast, updateDocument],
+  );
+
+  const onDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      setDraggedNodeType(undefined);
+      setPlacementNodeType(undefined);
+      setDropPreview(undefined);
+      const type = event.dataTransfer.getData("application/workflow-step");
+      if (!isWorkflowNodeType(type)) return;
+      const cursorPosition = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      placeNode(type, { x: cursorPosition.x - 110, y: cursorPosition.y - 37 });
+    },
+    [placeNode, screenToFlowPosition],
   );
 
   const updateSelectedNode = useCallback(
@@ -258,13 +289,33 @@ function WorkflowEditor({
       updateDocument(
         {
           ...document,
-          nodes: document.nodes.map((node) =>
-            node.id === selectedNode.id
-              ? field === "label" || field === "description"
-                ? updateWorkflowNodeText(node, field, String(value))
-                : updateWorkflowNodeDetail(node, field, value)
-              : node,
-          ),
+          nodes: document.nodes.map((node): WorkflowNode => {
+            if (node.id !== selectedNode.id) return node;
+            if (field === "label" || field === "description") {
+              return updateWorkflowNodeText(node, field, String(value));
+            }
+            if (field === "model" && node.type === "connector") {
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  model: String(value),
+                  label: modelDisplayName(String(value)),
+                },
+              };
+            }
+            if (field === "model" && node.type === "decider") {
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  model: String(value),
+                  label: modelDisplayName(String(value)),
+                },
+              };
+            }
+            return updateWorkflowNodeDetail(node, field, value);
+          }),
         },
         `node:${selectedNode.id}:${field}`,
       );
@@ -281,8 +332,19 @@ function WorkflowEditor({
         (edge) => edge.source !== selectedNode.id && edge.target !== selectedNode.id,
       ),
     });
+    showUndoToast("Block deleted");
     setSelectedNodeId(undefined);
-  }, [document, selectedNode, updateDocument]);
+  }, [document, selectedNode, showUndoToast, updateDocument]);
+
+  const deleteSelectedEdge = useCallback(() => {
+    if (document === undefined || selectedEdgeId === undefined) return;
+    updateDocument({
+      ...document,
+      edges: document.edges.filter(({ id }) => id !== selectedEdgeId),
+    });
+    showUndoToast("Connection deleted");
+    setSelectedEdgeId(undefined);
+  }, [document, selectedEdgeId, showUndoToast, updateDocument]);
 
   const confirmDeleteSelectedNode = useCallback(() => {
     if (selectedNode === undefined) return;
@@ -293,15 +355,6 @@ function WorkflowEditor({
     deleteSelectedNode();
     setDeleteConfirmationNodeId(undefined);
   }, [deleteConfirmationNodeId, deleteSelectedNode, selectedNode]);
-
-  const deleteSelectedEdge = useCallback(() => {
-    if (document === undefined || selectedEdgeId === undefined) return;
-    updateDocument({
-      ...document,
-      edges: document.edges.filter(({ id }) => id !== selectedEdgeId),
-    });
-    setSelectedEdgeId(undefined);
-  }, [document, selectedEdgeId, updateDocument]);
 
   useEffect(() => {
     if (selectedNodeId === undefined && selectedEdgeId === undefined) return;
@@ -361,8 +414,9 @@ function WorkflowEditor({
             )
           : document.edges.filter(({ id }) => id !== existing.id);
       updateDocument({ ...document, edges });
+      showUndoToast(existing === undefined ? "Connection created" : "Connection deleted");
     },
-    [document, selectedNode, updateDocument],
+    [document, selectedNode, showUndoToast, updateDocument],
   );
 
   const pickConnection = useCallback(
@@ -381,12 +435,74 @@ function WorkflowEditor({
             [...document.edges],
           ),
         });
+        showUndoToast("Connection created");
       }
       setPreviewNodeId(undefined);
       setEditingConnections(false);
     },
-    [document, selectedNode, updateDocument],
+    [document, selectedNode, showUndoToast, updateDocument],
   );
+
+  const startConnectionPicking = useCallback(
+    (nodeId: string) => {
+      setSelectedEdgeId(undefined);
+      setSelectedNodeId(nodeId);
+      setPreviewNodeId(undefined);
+      setEditingConnections(true);
+      onShowAssistantChange(false);
+      onShowSourceChange(false);
+    },
+    [onShowAssistantChange, onShowSourceChange],
+  );
+
+  const updateMagneticTarget = useCallback(
+    (clientX: number, clientY: number) => {
+      if (!editingConnections || selectedNodeId === undefined) return;
+      let closestNodeId: string | undefined;
+      let closestDistance = 80;
+      const nodeElements = canvasRef.current?.querySelectorAll<HTMLElement>(".react-flow__node");
+      for (const element of nodeElements ?? []) {
+        const nodeId = element.dataset.id;
+        if (nodeId === undefined || nodeId === selectedNodeId || nodeId === "drop-preview")
+          continue;
+        const bounds = element.getBoundingClientRect();
+        const distanceX = Math.max(bounds.left - clientX, 0, clientX - bounds.right);
+        const distanceY = Math.max(bounds.top - clientY, 0, clientY - bounds.bottom);
+        const distance = Math.hypot(distanceX, distanceY);
+        if (distance < closestDistance) {
+          closestDistance = distance;
+          closestNodeId = nodeId;
+        }
+      }
+      setPreviewNodeId((current) => (current === closestNodeId ? current : closestNodeId));
+    },
+    [editingConnections, selectedNodeId],
+  );
+
+  const dropGhost =
+    dropPreview === undefined
+      ? undefined
+      : (() => {
+          const projected = toFlowNode(
+            makeWorkflowNode(dropPreview.type, "drop-preview", dropPreview.position),
+          );
+          return {
+            ...projected,
+            data: { label: projected.data.label, workflowNode: projected.data.workflowNode },
+            className: "is-drop-preview",
+            draggable: false,
+            selectable: false,
+          };
+        })();
+  const canvasNodes = [
+    ...flowNodes.map((node) => ({
+      ...node,
+      ...(node.id === previewNodeId ? { className: "is-connection-target" } : {}),
+      selected: node.id === selectedNodeId,
+      data: { ...node.data, onStartConnectionPicking: startConnectionPicking },
+    })),
+    ...(dropGhost === undefined ? [] : [dropGhost]),
+  ];
 
   const canvasEdges =
     editingConnections &&
@@ -418,19 +534,29 @@ function WorkflowEditor({
         <p className="panel__description">
           Build AI-powered workflows that turn your inputs into useful, automated results.
         </p>
-        <p className="panel__hint">Drag a step onto the canvas.</p>
+        <p className="panel__hint">Drag a step, or click one to place it.</p>
         <div className="palette__items">
           {PALETTE.map((item) => (
             <button
-              className="palette-item"
+              className={`palette-item${placementNodeType === item.type ? " is-placing" : ""}`}
               draggable
               key={item.type}
+              aria-pressed={placementNodeType === item.type}
               aria-describedby={
                 item.description === undefined ? undefined : `palette-hint-${item.type}`
               }
               onDragStart={(event) => {
                 event.dataTransfer.setData("application/workflow-step", item.type);
                 event.dataTransfer.effectAllowed = "move";
+                setDraggedNodeType(item.type);
+              }}
+              onDragEnd={() => {
+                setDraggedNodeType(undefined);
+                setDropPreview(undefined);
+              }}
+              onClick={() => {
+                setDropPreview(undefined);
+                setPlacementNodeType((current) => (current === item.type ? undefined : item.type));
               }}
               type="button"
             >
@@ -448,7 +574,24 @@ function WorkflowEditor({
         </div>
       </aside>
 
-      <section className="canvas" aria-label="Workflow canvas">
+      <section
+        ref={canvasRef}
+        className={`canvas${placementNodeType === undefined ? "" : " is-placing-block"}`}
+        aria-label="Workflow canvas"
+        onPointerMove={(event) => {
+          updateMagneticTarget(event.clientX, event.clientY);
+          if (placementNodeType === undefined) return;
+          const cursorPosition = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+          setDropPreview({
+            type: placementNodeType,
+            position: { x: cursorPosition.x - 110, y: cursorPosition.y - 37 },
+          });
+        }}
+        onPointerLeave={() => {
+          if (editingConnections) setPreviewNodeId(undefined);
+          if (placementNodeType !== undefined) setDropPreview(undefined);
+        }}
+      >
         {document === undefined ? (
           <div className="canvas-error">
             <strong>Canvas paused</strong>
@@ -457,7 +600,7 @@ function WorkflowEditor({
         ) : (
           <ReactFlow<FlowNode, WorkflowEdge>
             className={editingConnections ? "is-picking-connection" : undefined}
-            nodes={flowNodes}
+            nodes={canvasNodes}
             edges={renderedEdges}
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
@@ -470,6 +613,12 @@ function WorkflowEditor({
             onDragOver={(event) => {
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
+              if (draggedNodeType === undefined) return;
+              const cursorPosition = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+              setDropPreview({
+                type: draggedNodeType,
+                position: { x: cursorPosition.x - 110, y: cursorPosition.y - 37 },
+              });
             }}
             onNodeClick={(_event, node) => {
               if (
@@ -489,11 +638,7 @@ function WorkflowEditor({
             onNodeContextMenu={(event, node) => {
               event.preventDefault();
               setSelectedEdgeId(undefined);
-              setSelectedNodeId(node.id);
-              setPreviewNodeId(undefined);
-              setEditingConnections(true);
-              onShowAssistantChange(false);
-              onShowSourceChange(false);
+              startConnectionPicking(node.id);
             }}
             onEdgeClick={(_event, edge) => {
               if (edge.id === "connection-preview") return;
@@ -502,17 +647,21 @@ function WorkflowEditor({
               setEditingConnections(false);
               setPreviewNodeId(undefined);
             }}
-            onPaneClick={() => {
+            onPaneClick={(event) => {
+              if (placementNodeType !== undefined) {
+                const cursorPosition = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+                placeNode(placementNodeType, {
+                  x: cursorPosition.x - 110,
+                  y: cursorPosition.y - 37,
+                });
+                setPlacementNodeType(undefined);
+                setDropPreview(undefined);
+                return;
+              }
               setSelectedNodeId(undefined);
               setSelectedEdgeId(undefined);
               setEditingConnections(false);
               setPreviewNodeId(undefined);
-            }}
-            onNodeMouseEnter={(_event, node) => {
-              if (editingConnections && node.id !== selectedNodeId) setPreviewNodeId(node.id);
-            }}
-            onNodeMouseLeave={(_event, node) => {
-              if (previewNodeId === node.id) setPreviewNodeId(undefined);
             }}
             fitView
             minZoom={0.25}
@@ -545,6 +694,20 @@ function WorkflowEditor({
             Redo
           </button>
         </div>
+        {undoToast !== undefined && (
+          <div className="undo-toast" role="status" key={undoToast.id}>
+            <span>{undoToast.message}</span>
+            <button
+              type="button"
+              onClick={() => {
+                onUndo();
+                setUndoToast(undefined);
+              }}
+            >
+              Undo
+            </button>
+          </div>
+        )}
       </section>
 
       <aside className="source panel">
@@ -666,7 +829,7 @@ function WorkflowEditor({
                   />
                 </SettingField>
                 <button
-                  className="run-button"
+                  className={`run-button run-button--${triggerState}`}
                   type="button"
                   disabled={triggerState === "starting"}
                   onClick={() => void onTrigger(selectedNode.data.trigger.payload)}
@@ -720,7 +883,10 @@ function WorkflowEditor({
                   <SettingDropdown
                     value={selectedNode.data.model}
                     options={[
-                      { value: AI_GATEWAY_AUTO_MODEL, label: "AI Gateway · Automatic" },
+                      {
+                        value: AI_GATEWAY_AUTO_MODEL,
+                        label: modelDisplayName(AI_GATEWAY_AUTO_MODEL),
+                      },
                       ...(AI_MODELS.includes(
                         selectedNode.data.model as (typeof AI_MODELS)[number],
                       ) || selectedNode.data.model === AI_GATEWAY_AUTO_MODEL
@@ -728,7 +894,7 @@ function WorkflowEditor({
                         : [{ value: selectedNode.data.model, label: selectedNode.data.model }]),
                       ...AI_MODELS.map((model) => ({
                         value: model,
-                        label: model.replace("@cf/", ""),
+                        label: modelDisplayName(model),
                       })),
                     ]}
                     onChange={(value) => updateSelectedNode("model", value)}
@@ -741,6 +907,15 @@ function WorkflowEditor({
                     onChange={(event) => updateSelectedNode("prompt", event.target.value)}
                   />
                 </SettingField>
+                {selectedNode.type === "decider" && (
+                  <SettingField label="Notes">
+                    <textarea
+                      rows={3}
+                      value={selectedNode.data.description}
+                      onChange={(event) => updateSelectedNode("description", event.target.value)}
+                    />
+                  </SettingField>
+                )}
               </>
             )}
             {selectedNode.type === "output" && (
@@ -843,7 +1018,7 @@ function WorkflowEditor({
             <div className="source__actions">
               <p className="panel__hint">Edit the document directly or use the canvas.</p>
               <button
-                className="source__upload-button"
+                className={`source__upload-button source__upload-button--${registryUpload}`}
                 disabled={!Result.isSuccess(parsed) || registryUpload === "uploading"}
                 type="button"
                 onClick={() => void uploadToRegistry()}
@@ -1491,7 +1666,7 @@ export function App() {
         </div>
         {page === "builder" && (
           <div className="topbar__actions">
-            <span>
+            <span className={`save-status save-status--${persistenceState}`}>
               {persistenceState === "loading"
                 ? "Loading browser workflow…"
                 : persistenceState === "saving"

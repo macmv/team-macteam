@@ -7,6 +7,7 @@ type FlowNodeData = Record<string, unknown> & {
   readonly label: string;
   readonly description?: string;
   readonly workflowNode: WorkflowNode;
+  readonly onStartConnectionPicking?: (nodeId: string) => void;
 };
 
 /** React Flow's presentation of a schema-validated workflow node. */
@@ -20,8 +21,8 @@ export function toFlowNode(node: WorkflowNode): FlowNode {
     position: node.position,
     data: {
       label: node.data.label,
-      ...(node.type === "connector" || node.type === "decider"
-        ? {}
+      ...(node.type === "connector"
+        ? { description: node.data.prompt }
         : { description: node.data.description }),
       workflowNode: node,
     },
@@ -60,8 +61,16 @@ function nodeDetail(node: WorkflowNode): string {
   }
 }
 
+function modelProviderIcon(node: WorkflowNode): string | undefined {
+  if (node.type !== "connector" && node.type !== "decider") return undefined;
+  if (node.data.model.includes("meta/")) return "/assets/meta.ico";
+  if (node.data.model.includes("mistral")) return "/assets/mistral.ico";
+  return "/assets/cloudflare.ico";
+}
+
 /** Render a monochrome workflow node on the canvas. */
-export function StepNode({ data, selected, type }: NodeProps<FlowNode>) {
+export function StepNode({ data, id, selected, type }: NodeProps<FlowNode>) {
+  const providerIcon = modelProviderIcon(data.workflowNode);
   return (
     <article className={`step-node${selected ? " is-selected" : ""}`}>
       <Handle type="target" position={Position.Top} />
@@ -75,6 +84,22 @@ export function StepNode({ data, selected, type }: NodeProps<FlowNode>) {
         <strong>{data.label}</strong>
         {data.description !== undefined && <span>{data.description}</span>}
       </span>
+      {providerIcon !== undefined && (
+        <img aria-hidden="true" className="step-node__provider" src={providerIcon} />
+      )}
+      <button
+        className="step-node__add nodrag nopan"
+        type="button"
+        aria-label={`Connect ${data.label} to another block`}
+        title="Connect to another block"
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          data.onStartConnectionPicking?.(id);
+        }}
+      >
+        <span aria-hidden="true">+</span>
+      </button>
       <Handle type="source" position={Position.Bottom} />
     </article>
   );

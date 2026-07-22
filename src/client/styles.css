@@ -878,6 +878,13 @@ button {
   box-shadow: 2px 2px 0 #111111;
 }
 
+.palette-item.is-placing {
+  border-color: #111111;
+  background: #111111;
+  box-shadow: 2px 2px 0 #737373;
+  color: #ffffff;
+}
+
 .palette-item > span:first-child {
   font-size: 15px;
 }
@@ -982,7 +989,11 @@ button {
   place-content: center;
   gap: 7px;
   color: #777777;
-  text-align: center;
+  text-align: left;
+}
+
+.instance-detail > .sidebar-empty {
+  min-height: 100%;
 }
 
 .sidebar-empty strong {
@@ -1197,13 +1208,17 @@ button {
   background: #f4f4f0;
 }
 
+.canvas.is-placing-block .react-flow__pane {
+  cursor: copy;
+}
+
 .canvas-error {
   display: grid;
   height: 100%;
   place-content: center;
   gap: 8px;
   padding: 24px;
-  text-align: center;
+  text-align: left;
 }
 
 .canvas-error strong {
@@ -1226,6 +1241,10 @@ button {
   background: #ffffff;
   padding: 12px;
   box-shadow: 3px 3px 0 rgb(0 0 0 / 10%);
+  text-align: left;
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .react-flow__node-input,
@@ -1237,7 +1256,19 @@ button {
 }
 
 .step-node.is-selected {
+  animation: node-stamp 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
   box-shadow: 4px 4px 0 #111111;
+}
+
+@keyframes node-stamp {
+  0% {
+    transform: translate(-2px, -2px);
+    box-shadow: 7px 7px 0 rgb(17 17 17 / 25%);
+  }
+  100% {
+    transform: translate(0, 0);
+    box-shadow: 4px 4px 0 #111111;
+  }
 }
 
 .step-node__mark {
@@ -1251,11 +1282,34 @@ button {
 }
 
 .step-node__body small {
+  position: absolute;
+  top: 5px;
+  right: 32px;
+  left: 50px;
+  overflow: hidden;
   color: #737373;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 8px;
   letter-spacing: 0.1em;
+  opacity: 0;
+  text-overflow: ellipsis;
   text-transform: uppercase;
+  transition: opacity 120ms ease;
+  white-space: nowrap;
+}
+
+.step-node__provider {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.step-node:hover .step-node__body small,
+.step-node:focus-within .step-node__body small {
+  opacity: 1;
 }
 
 .step-node__body strong,
@@ -1272,6 +1326,42 @@ button {
 .step-node__body span {
   color: #737373;
   font-size: 9px;
+}
+
+.step-node__add {
+  position: absolute;
+  z-index: 2;
+  bottom: -20px;
+  left: 50%;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  transform: translateX(-50%) scale(0.8);
+  border: 1px solid #111111;
+  border-radius: 50%;
+  background: #ffffff;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+}
+
+.step-node:hover .step-node__add,
+.step-node:focus-within .step-node__add,
+.step-node__add:focus-visible {
+  transform: translateX(-50%) scale(1);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.step-node__add:hover,
+.step-node__add:focus-visible {
+  outline: 0;
+  background: #111111;
+  color: #ffffff;
 }
 
 .react-flow__handle {
@@ -1302,13 +1392,39 @@ button {
   stroke-width: 1.25;
 }
 
-.react-flow__edge.connection-preview .react-flow__edge-path {
+.react-flow__edge.connection-preview .react-flow__edge-path,
+.react-flow__edge.selected .react-flow__edge-path {
   stroke-dasharray: 6 4;
   stroke-width: 2;
 }
 
 .is-picking-connection .react-flow__node:not(.selected) {
   cursor: crosshair;
+}
+
+.react-flow__node.is-connection-target .step-node {
+  transform: translateY(-4px) scale(1.025);
+  box-shadow: 5px 7px 0 rgb(17 17 17 / 20%);
+}
+
+.react-flow__node.is-connection-target .react-flow__handle-top {
+  background: #111111;
+  opacity: 1;
+}
+
+.react-flow__node.is-drop-preview {
+  pointer-events: none;
+}
+
+.react-flow__node.is-drop-preview .step-node {
+  transform: scale(0.98);
+  border-style: dashed;
+  box-shadow: 6px 6px 0 rgb(17 17 17 / 12%);
+  opacity: 0.68;
+}
+
+.react-flow__node.is-drop-preview .step-node__add {
+  display: none;
 }
 
 .connection-picking-hint {
@@ -1355,6 +1471,60 @@ button {
 .history-controls button:disabled {
   cursor: default;
   opacity: 0.35;
+}
+
+.undo-toast {
+  position: absolute;
+  z-index: 6;
+  bottom: 15px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  transform: translateX(-50%);
+  border: 1px solid #111111;
+  background: #111111;
+  padding: 7px 8px 7px 12px;
+  box-shadow: 4px 4px 0 rgb(17 17 17 / 18%);
+  color: #ffffff;
+  font-size: 10px;
+  animation: toast-in 160ms ease-out;
+}
+
+.undo-toast button {
+  border: 1px solid #ffffff;
+  background: transparent;
+  padding: 4px 8px;
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.undo-toast button:hover,
+.undo-toast button:focus-visible {
+  outline: 0;
+  background: #ffffff;
+  color: #111111;
+}
+
+@keyframes toast-in {
+  from {
+    transform: translate(-50%, 6px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step-node,
+  .step-node.is-selected,
+  .undo-toast {
+    transition: none;
+    animation: none;
+  }
 }
 
 .react-flow__attribution {
@@ -1444,6 +1614,210 @@ button {
   padding: 9px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 9px;
+}
+
+/* --- Motion & delight ------------------------------------------------ */
+
+/* Tactile feedback for primary controls: settle in on hover, press down on click. */
+.topbar button,
+.delete-button,
+.run-button,
+.settings-action,
+.source__upload-button,
+.history-controls button,
+.palette-item,
+.settings-dropdown__trigger,
+.instance-rows button,
+.connection-picker button,
+.site-files li button {
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 90ms ease;
+}
+
+.topbar button:active,
+.delete-button:active,
+.settings-action:active,
+.run-button:not(:disabled):active,
+.source__upload-button:not(:disabled):active,
+.history-controls button:not(:disabled):active {
+  transform: translate(1px, 1px);
+}
+
+.palette-item:active {
+  box-shadow: 0 0 0 #111111;
+  transform: translate(2px, 2px);
+}
+
+/* Smooth the canvas node's selection shadow and give it a subtle hover lift. */
+.step-node {
+  transition:
+    box-shadow 140ms ease,
+    border-color 140ms ease;
+}
+
+.step-node:hover {
+  box-shadow: 4px 4px 0 rgb(0 0 0 / 18%);
+}
+
+.step-node.is-selected:hover {
+  box-shadow: 5px 5px 0 #111111;
+}
+
+.topnav button {
+  transition:
+    border-bottom-color 140ms ease,
+    color 120ms ease;
+}
+
+.right-tabs button,
+.assistant-mode-tabs button,
+.settings-dropdown__menu button {
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+/* Consistent keyboard focus rings across primary controls. */
+.topbar button:focus-visible,
+.topnav button:focus-visible,
+.run-button:focus-visible,
+.delete-button:focus-visible,
+.settings-action:focus-visible,
+.history-controls button:focus-visible,
+.right-tabs button:focus-visible,
+.assistant-mode-tabs button:focus-visible,
+.instance-rows button:focus-visible {
+  outline: 2px solid #111111;
+  outline-offset: 2px;
+}
+
+/* A live status dot that pulses while an instance is in flight. */
+@keyframes cascade-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgb(17 17 17 / 45%);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgb(17 17 17 / 0%);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(17 17 17 / 0%);
+  }
+}
+
+.status-dot--running,
+.status-dot--queued,
+.status-dot--waiting {
+  animation: cascade-pulse-ring 1.6s ease-out infinite;
+}
+
+/* The currently running step card gently breathes. */
+@keyframes cascade-breathe {
+  0%,
+  100% {
+    border-top-color: #111111;
+  }
+  50% {
+    border-top-color: #9a9a9a;
+  }
+}
+
+.action-card--running {
+  animation: cascade-breathe 1.5s ease-in-out infinite;
+}
+
+/* Chat replies ease in; the thinking indicator softly blinks. */
+@keyframes cascade-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chat-message {
+  animation: cascade-rise 220ms ease both;
+}
+
+@keyframes cascade-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.chat-thinking {
+  animation: cascade-blink 1.1s ease-in-out infinite;
+}
+
+/* Persistence indicator dot beside the save status text. */
+.save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.save-status::before {
+  width: 6px;
+  height: 6px;
+  border: 1px solid #111111;
+  border-radius: 50%;
+  background: #ffffff;
+  content: "";
+}
+
+.save-status--saved::before {
+  background: #111111;
+}
+
+.save-status--error::before {
+  border-color: #b42318;
+  background: #b42318;
+}
+
+.save-status--loading::before,
+.save-status--saving::before {
+  background: #111111;
+  animation: cascade-blink 1s ease-in-out infinite;
+}
+
+/* A satisfying pop when an action succeeds. */
+@keyframes cascade-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.run-button--started,
+.source__upload-button--uploaded {
+  animation: cascade-pop 320ms ease;
+}
+
+/* Respect users who prefer reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @media (max-width: 1100px) {

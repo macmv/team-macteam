@@ -121,6 +121,20 @@ describe("workflow document", () => {
     expect(Result.isSuccess(result)).toBe(true);
   });
 
+  it("backfills an empty description for legacy decider nodes", () => {
+    const result = parseWorkflowDocument(
+      workflowWithNode({
+        id: "decide",
+        type: "decider",
+        position: { x: 0, y: 0 },
+        data: { label: "Decide", model: "@cf/test/model", prompt: "Pick a path." },
+      }),
+    );
+    if (Result.isFailure(result)) throw result.failure;
+
+    expect(result.success.nodes[0]).toMatchObject({ type: "decider", data: { description: "" } });
+  });
+
   it("round trips a parsed workflow", () => {
     const parsed = parseWorkflowDocument(INITIAL_WORKFLOW_SOURCE);
     if (Result.isFailure(parsed)) throw parsed.failure;

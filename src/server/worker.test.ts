@@ -15,14 +15,16 @@ function createEnv(source: string | null = INITIAL_WORKFLOW_SOURCE) {
   const run = vi.fn(() =>
     Promise.resolve({ response: JSON.stringify({ message: "I updated the workflow.", source }) }),
   );
+  const put = vi.fn(() => Promise.resolve());
   const env = {
     ASSETS: { fetch: () => Promise.resolve(new Response("client")) },
     BROWSER_SESSION: { idFromName, get },
+    WORKFLOW_REGISTRY: { put },
     WORKFLOW: { create, get: workflowGet },
     AI: { run },
     AI_GATEWAY_ID: "test-gateway",
   } as unknown as Env;
-  return { env, fetch, get, idFromName, create, workflowGet, run };
+  return { env, fetch, get, idFromName, create, workflowGet, run, put };
 }
 
 describe("worker", () => {
@@ -32,6 +34,42 @@ describe("worker", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ status: "ok" });
+  });
+
+  it("uploads valid workflow source to the global R2 registry", async () => {
+    const { env, put } = createEnv();
+    const response = await worker.fetch(
+      new Request("https://example.com/api/registry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: INITIAL_WORKFLOW_SOURCE }),
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(200);
+    const { key } = (await response.json()) as { key: string };
+    expect(key).toMatch(/^workflows\/[a-z0-9-]+\.jsonc$/u);
+    expect(put).toHaveBeenCalledWith(
+      key,
+      INITIAL_WORKFLOW_SOURCE,
+      expect.objectContaining({ httpMetadata: { contentType: "application/json" } }),
+    );
+  });
+
+  it("rejects invalid workflow source before uploading to R2", async () => {
+    const { env, put } = createEnv();
+    const response = await worker.fetch(
+      new Request("https://example.com/api/registry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: '{"schemaVersion":1}' }),
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(422);
+    expect(put).not.toHaveBeenCalled();
   });
 
   it("delegates non-API requests to the client assets", async () => {

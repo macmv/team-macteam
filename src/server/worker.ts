@@ -43,6 +43,7 @@ type WorkflowActionUpdate = WorkflowActionRecord & { readonly workflowInstanceId
 export type Env = {
   readonly ASSETS: AssetsBinding;
   readonly BROWSER_SESSION: BrowserSessionNamespace;
+  readonly WORKFLOW_REGISTRY: R2Bucket;
   readonly WORKFLOW: Workflow<WorkflowRequest>;
   readonly AI: Ai;
   readonly SEND_EMAIL: SendEmail;
@@ -55,6 +56,40 @@ export type Env = {
 type AssistantMessage = { role: "user" | "assistant"; content: string };
 type AssistantMode = "workflow" | "text";
 const MAX_WORKFLOW_REPAIR_ATTEMPTS = 3;
+
+async function uploadWorkflowToRegistry(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") {
+    return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: "Request body must be JSON" }, { status: 400 });
+  }
+
+  const decoded = Schema.decodeUnknownResult(SaveWorkflowSourceRequest)(body);
+  if (Result.isFailure(decoded)) {
+    return Response.json({ error: "Request must contain JSONC source" }, { status: 400 });
+  }
+  const parsed = parseWorkflowDocument(decoded.success.source);
+  if (Result.isFailure(parsed)) {
+    return Response.json({ error: parsed.failure.message }, { status: 422 });
+  }
+
+  const slug =
+    parsed.success.name
+      .toLowerCase()
+      .replaceAll(/[^a-z0-9]+/gu, "-")
+      .replaceAll(/^-|-$/gu, "") || "workflow";
+  const key = `workflows/${slug}.jsonc`;
+  await env.WORKFLOW_REGISTRY.put(key, decoded.success.source, {
+    httpMetadata: { contentType: "application/json" },
+    customMetadata: { name: parsed.success.name },
+  });
+  return Response.json({ key });
+}
 
 const WORKFLOW_SCHEMA_PROMPT = `COMPLETE WORKFLOW JSON SCHEMA AND OPTION CATALOG:
 The root object must be exactly:
@@ -78,7 +113,7 @@ ALL SUPPORTED NODE TYPES AND CONFIGURATION OPTIONS:
    - { "type": "jira", "url": "valid absolute URL", "jql": "non-empty JQL string" }
    - { "type": "workers-observability", "url": "valid absolute URL", "accountId": "non-empty string", "query": "non-empty query string" }
 3. connector data: { "label": "non-empty string", "model": "non-empty model name", "prompt": "non-empty string", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id", "selector": "string" }, ...] }
-4. decider data: { "label": "non-empty string", "model": "non-empty model name", "prompt": "non-empty string" }
+4. decider data: { "label": "non-empty string", "description": "string", "model": "non-empty model name", "prompt": "non-empty string" }
 5. output data: { "label": "non-empty string", "description": "string", "output": outputConfig }
    outputConfig is exactly one of:
    - { "type": "text", "format": "markdown" }
@@ -518,6 +553,10 @@ export default {
 
     if (url.pathname === "/api/browser-session") {
       return handleBrowserSession(request, env);
+    }
+
+    if (url.pathname === "/api/registry") {
+      return uploadWorkflowToRegistry(request, env);
     }
 
     if (url.pathname === "/api/workflows") {

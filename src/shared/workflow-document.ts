@@ -26,6 +26,28 @@ function parseError(message: string, offset?: number): ParseWorkflowDocumentErro
     : new ParseWorkflowDocumentError({ message, offset });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Backfill fields added after a document may have been persisted. Decider nodes
+ * gained a required `description`; documents saved before that omit it, so
+ * default it to an empty string before validation. Once the document is
+ * re-serialized the field is written back into the JSONC automatically.
+ */
+function backfillLegacyFields(input: unknown): unknown {
+  if (!isRecord(input) || !Array.isArray(input.nodes)) return input;
+  return {
+    ...input,
+    nodes: input.nodes.map((node) => {
+      if (!isRecord(node) || node.type !== "decider" || !isRecord(node.data)) return node;
+      if ("description" in node.data) return node;
+      return { ...node, data: { ...node.data, description: "" } };
+    }),
+  };
+}
+
 function validateGraph(document: WorkflowDocument): ParseWorkflowDocumentResult {
   const nodeIds = new Set(document.nodes.map(({ id }) => id));
   if (nodeIds.size !== document.nodes.length) {
@@ -46,7 +68,7 @@ export function parseWorkflowDocument(source: string): ParseWorkflowDocumentResu
     return Result.fail(parseError("Invalid JSONC syntax", firstSyntaxError.offset));
   }
 
-  const decoded = Schema.decodeUnknownResult(WorkflowDocumentSchema)(input);
+  const decoded = Schema.decodeUnknownResult(WorkflowDocumentSchema)(backfillLegacyFields(input));
   if (Result.isFailure(decoded)) {
     return Result.fail(parseError(decoded.failure.message));
   }
@@ -142,7 +164,7 @@ export function updateWorkflowNodeText(
     case "connector":
       return { ...node, data: { ...node.data, label: value } };
     case "decider":
-      return { ...node, data: { ...node.data, label: value } };
+      return { ...node, data: { ...node.data, [field]: value } };
     case "output":
       return { ...node, data: { ...node.data, [field]: value } };
   }
@@ -359,6 +381,7 @@ export function makeWorkflowNode(
         position,
         data: {
           label: "AI Decider",
+          description: "Notes on how this decision should be made",
           model: "@cf/zai-org/glm-4.7-flash",
           prompt: "Choose the best next step from the available outputs.",
         },
@@ -403,6 +426,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
       "position": { "x": 360, "y": 180 },
       "data": {
         "label": "Decide what to do next",
+        "description": "Send an email for routine updates; investigate with logs when something looks wrong.",
         "model": "@cf/zai-org/glm-4.7-flash",
         "prompt": "Decide whether to send an email or investigate the issue using logs."
       }

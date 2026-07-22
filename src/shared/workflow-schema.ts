@@ -186,6 +186,7 @@ export const DeciderNode = Schema.Struct({
   position: NodePosition,
   data: Schema.Struct({
     label: Schema.NonEmptyString,
+    description: Schema.String,
     model: Schema.NonEmptyString,
     prompt: Schema.NonEmptyString,
   }),
