@@ -13,34 +13,50 @@ import {
   type EdgeChange,
   type NodeChange,
 } from "@xyflow/react";
-import { useCallback, useMemo, useState, type DragEvent } from "react";
-import { StepNode } from "./StepNode.tsx";
+import { Effect, Result } from "effect";
+import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
+import { loadBrowserWorkflow, saveBrowserWorkflow } from "./browser-workflow.ts";
+import { fromFlowNode, StepNode, toFlowNode, type FlowNode } from "./StepNode.tsx";
 import {
   INITIAL_WORKFLOW_SOURCE,
+  makeWorkflowNode,
   parseWorkflowDocument,
   serializeWorkflowDocument,
-  type StepKind,
   type WorkflowDocument,
   type WorkflowEdge,
   type WorkflowNode,
-} from "./workflow-document.ts";
+} from "../shared/workflow-document.ts";
 
 const PALETTE: ReadonlyArray<{
-  readonly kind: StepKind;
+  readonly type: WorkflowNode["type"];
   readonly label: string;
   readonly mark: string;
   readonly description: string;
 }> = [
-  { kind: "trigger", label: "Trigger", mark: "▶", description: "Start the workflow" },
-  { kind: "action", label: "Action", mark: "□", description: "Run an operation" },
-  { kind: "decision", label: "Decision", mark: "◇", description: "Branch on a condition" },
-  { kind: "delay", label: "Delay", mark: "◷", description: "Wait before continuing" },
+  { type: "input", label: "Input", mark: "↳", description: "Import source data" },
+  { type: "connector", label: "AI connector", mark: "◇", description: "Transform with a model" },
+  { type: "output", label: "Output", mark: "↗", description: "Publish the result" },
 ];
 
-const NODE_TYPES = { step: StepNode } as const;
+const NODE_TYPES = { input: StepNode, connector: StepNode, output: StepNode } as const;
 
-function isStepKind(value: string): value is StepKind {
-  return PALETTE.some(({ kind }) => kind === value);
+function isWorkflowNodeType(value: string): value is WorkflowNode["type"] {
+  return PALETTE.some(({ type }) => type === value);
+}
+
+function updateWorkflowNodeText(
+  node: WorkflowNode,
+  field: "label" | "description",
+  value: string,
+): WorkflowNode {
+  switch (node.type) {
+    case "input":
+      return { ...node, data: { ...node.data, [field]: value } };
+    case "connector":
+      return { ...node, data: { ...node.data, [field]: value } };
+    case "output":
+      return { ...node, data: { ...node.data, [field]: value } };
+  }
 }
 
 type WorkflowEditorProps = {
@@ -51,8 +67,8 @@ type WorkflowEditorProps = {
 function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
-  const { screenToFlowPosition } = useReactFlow<WorkflowNode, WorkflowEdge>();
-  const document = parsed._tag === "ok" ? parsed.value : undefined;
+  const { screenToFlowPosition } = useReactFlow<FlowNode, WorkflowEdge>();
+  const document = Result.isSuccess(parsed) ? parsed.success : undefined;
   const selectedNode = document?.nodes.find(({ id }) => id === selectedNodeId);
 
   const updateDocument = useCallback(
@@ -61,9 +77,10 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
   );
 
   const onNodesChange = useCallback(
-    (changes: Array<NodeChange<WorkflowNode>>) => {
+    (changes: Array<NodeChange<FlowNode>>) => {
       if (document === undefined) return;
-      updateDocument({ ...document, nodes: applyNodeChanges(changes, [...document.nodes]) });
+      const nodes = applyNodeChanges(changes, document.nodes.map(toFlowNode)).map(fromFlowNode);
+      updateDocument({ ...document, nodes });
     },
     [document, updateDocument],
   );
@@ -88,17 +105,14 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
       if (document === undefined) return;
-      const kind = event.dataTransfer.getData("application/workflow-step");
-      if (!isStepKind(kind)) return;
-      const paletteItem = PALETTE.find((item) => item.kind === kind);
-      if (paletteItem === undefined) return;
-      const id = `${kind}-${crypto.randomUUID().slice(0, 8)}`;
-      const node: WorkflowNode = {
+      const type = event.dataTransfer.getData("application/workflow-step");
+      if (!isWorkflowNodeType(type)) return;
+      const id = `${type}-${crypto.randomUUID().slice(0, 8)}`;
+      const node = makeWorkflowNode(
+        type,
         id,
-        type: "step",
-        position: screenToFlowPosition({ x: event.clientX, y: event.clientY }),
-        data: { kind, label: paletteItem.label, description: paletteItem.description },
-      };
+        screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+      );
       updateDocument({ ...document, nodes: [...document.nodes, node] });
       setSelectedNodeId(id);
     },
@@ -111,7 +125,7 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
       updateDocument({
         ...document,
         nodes: document.nodes.map((node) =>
-          node.id === selectedNode.id ? { ...node, data: { ...node.data, [field]: value } } : node,
+          node.id === selectedNode.id ? updateWorkflowNodeText(node, field, value) : node,
         ),
       });
     },
@@ -143,9 +157,9 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
             <button
               className="palette-item"
               draggable
-              key={item.kind}
+              key={item.type}
               onDragStart={(event) => {
-                event.dataTransfer.setData("application/workflow-step", item.kind);
+                event.dataTransfer.setData("application/workflow-step", item.type);
                 event.dataTransfer.effectAllowed = "move";
               }}
               type="button"
@@ -194,9 +208,9 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
             <span>Fix the JSONC source to continue editing visually.</span>
           </div>
         ) : (
-          <ReactFlow<WorkflowNode, WorkflowEdge>
+          <ReactFlow<FlowNode, WorkflowEdge>
             nodes={document.nodes.map((node) => ({
-              ...node,
+              ...toFlowNode(node),
               selected: node.id === selectedNodeId,
             }))}
             edges={[...document.edges]}
@@ -226,8 +240,8 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
         <div className="panel__heading source__heading">
           <span>03</span>
           <h2>JSONC source</h2>
-          <i className={parsed._tag === "ok" ? "is-valid" : "is-invalid"}>
-            {parsed._tag === "ok" ? "Valid" : "Invalid"}
+          <i className={Result.isSuccess(parsed) ? "is-valid" : "is-invalid"}>
+            {Result.isSuccess(parsed) ? "Valid" : "Invalid"}
           </i>
         </div>
         <p className="panel__hint">Edit the document directly or use the canvas.</p>
@@ -238,10 +252,10 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
           value={source}
           onChange={(event) => onSourceChange(event.target.value)}
         />
-        {parsed._tag === "error" && (
+        {Result.isFailure(parsed) && (
           <div className="source__error" role="alert">
-            {parsed.error.message}
-            {parsed.error.offset === undefined ? "" : ` at offset ${parsed.error.offset}`}
+            {parsed.failure.message}
+            {parsed.failure.offset === undefined ? "" : ` at offset ${parsed.failure.offset}`}
           </div>
         )}
       </aside>
@@ -249,9 +263,37 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
   );
 }
 
+type PersistenceState = "loading" | "saving" | "saved" | "error";
+
 /** Render the JSONC-backed workflow builder. */
 export function App() {
   const [source, setSource] = useState(INITIAL_WORKFLOW_SOURCE);
+  const [persistenceState, setPersistenceState] = useState<PersistenceState>("loading");
+  const [isHydrated, setIsHydrated] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void Effect.runPromise(Effect.result(loadBrowserWorkflow())).then((result) => {
+      if (!active) return;
+      if (Result.isSuccess(result) && result.success !== undefined) setSource(result.success);
+      setPersistenceState(Result.isSuccess(result) ? "saved" : "error");
+      setIsHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isHydrated || Result.isFailure(parseWorkflowDocument(source))) return;
+    const timeout = window.setTimeout(() => {
+      setPersistenceState("saving");
+      void Effect.runPromise(Effect.result(saveBrowserWorkflow(source))).then((result) => {
+        setPersistenceState(Result.isSuccess(result) ? "saved" : "error");
+      });
+    }, 500);
+    return () => window.clearTimeout(timeout);
+  }, [isHydrated, source]);
 
   return (
     <div className="app-shell">
@@ -262,7 +304,15 @@ export function App() {
           <span className="badge">Prototype</span>
         </div>
         <div className="topbar__actions">
-          <span>JSONC autosaved locally</span>
+          <span>
+            {persistenceState === "loading"
+              ? "Loading browser workflow…"
+              : persistenceState === "saving"
+                ? "Saving to Durable Object…"
+                : persistenceState === "error"
+                  ? "Durable Object unavailable"
+                  : "Saved for this browser"}
+          </span>
           <button type="button" onClick={() => setSource(INITIAL_WORKFLOW_SOURCE)}>
             Reset canvas
           </button>

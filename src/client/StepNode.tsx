@@ -1,18 +1,63 @@
-import { Handle, Position, type NodeProps } from "@xyflow/react";
-import type { WorkflowNode } from "./workflow-document.ts";
+import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import type { WorkflowNode } from "../shared/workflow-document.ts";
 
-const KIND_MARKS = { trigger: "▶", action: "□", decision: "◇", delay: "◷" } as const;
+const NODE_MARKS = { input: "↳", connector: "◇", output: "↗" } as const;
 
-/** Render a monochrome workflow step on the canvas. */
-export function StepNode({ data, selected }: NodeProps<WorkflowNode>) {
+type FlowNodeData = Record<string, unknown> & {
+  readonly label: string;
+  readonly description: string;
+  readonly workflowNode: WorkflowNode;
+};
+
+/** React Flow's presentation of a schema-validated workflow node. */
+export type FlowNode = Node<FlowNodeData, WorkflowNode["type"]>;
+
+/** Project a persisted workflow node into React Flow's node contract. */
+export function toFlowNode(node: WorkflowNode): FlowNode {
+  return {
+    id: node.id,
+    type: node.type,
+    position: node.position,
+    data: { label: node.data.label, description: node.data.description, workflowNode: node },
+  };
+}
+
+/** Project a moved React Flow node back into the persisted workflow contract. */
+export function fromFlowNode(node: FlowNode): WorkflowNode {
+  const original = node.data.workflowNode;
+  switch (original.type) {
+    case "input":
+      return { ...original, position: node.position };
+    case "connector":
+      return { ...original, position: node.position };
+    case "output":
+      return { ...original, position: node.position };
+  }
+}
+
+function nodeDetail(node: WorkflowNode): string {
+  switch (node.type) {
+    case "input":
+      return node.data.input.type;
+    case "connector":
+      return node.data.model;
+    case "output":
+      return node.data.output.type;
+  }
+}
+
+/** Render a monochrome workflow node on the canvas. */
+export function StepNode({ data, selected, type }: NodeProps<FlowNode>) {
   return (
     <article className={`step-node${selected ? " is-selected" : ""}`}>
       <Handle type="target" position={Position.Left} />
       <span className="step-node__mark" aria-hidden="true">
-        {KIND_MARKS[data.kind]}
+        {NODE_MARKS[type]}
       </span>
       <span className="step-node__body">
-        <small>{data.kind}</small>
+        <small>
+          {type} · {nodeDetail(data.workflowNode)}
+        </small>
         <strong>{data.label}</strong>
         <span>{data.description}</span>
       </span>

@@ -1,4 +1,9 @@
+import { Effect, Result, Schema } from "effect";
+import { SaveWorkflowSourceRequest, WorkflowSourceResponse } from "../shared/workflow-schema.ts";
+import { parseWorkflowDocument } from "../shared/workflow-document.ts";
+
 const BROWSER_COOKIE = "__Host-team_browser";
+const WORKFLOW_SOURCE_KEY = "workflowSource";
 
 export { WorkflowRunner } from "./workflow.ts";
 import type { JsonValue, WorkflowRequest } from "./workflow.ts";
@@ -11,6 +16,16 @@ export type Env = {
   readonly BROWSER_SESSION: BrowserSessionNamespace;
   readonly WORKFLOW: Workflow<WorkflowRequest>;
 };
+
+class BrowserSessionRequestError extends Schema.TaggedErrorClass<BrowserSessionRequestError>()(
+  "BrowserSessionRequestError",
+  { message: Schema.String },
+) {}
+
+class BrowserSessionStorageError extends Schema.TaggedErrorClass<BrowserSessionStorageError>()(
+  "BrowserSessionStorageError",
+  { operation: Schema.Literals(["read", "write", "delete"]) },
+) {}
 
 function readCookie(request: Request, name: string): string | undefined {
   for (const item of (request.headers.get("Cookie") ?? "").split(";")) {
@@ -64,23 +79,66 @@ async function handleBrowserSession(request: Request, env: Env): Promise<Respons
   });
 }
 
-/** Store state isolated to one browser session. */
+/** Store validated workflow source isolated to one browser session. */
 export class BrowserSession {
   constructor(private readonly state: DurableObjectState) {}
 
+  /** Handle browser-scoped workflow storage requests. */
   async fetch(request: Request): Promise<Response> {
+    const result = await Effect.runPromise(Effect.result(this.handle(request)));
+    return Result.match(result, {
+      onSuccess: (response) => response,
+      onFailure: (failure) =>
+        failure._tag === "BrowserSessionRequestError"
+          ? Response.json({ error: failure.message }, { status: 400 })
+          : Response.json({ error: "Workflow storage is unavailable" }, { status: 500 }),
+    });
+  }
+
+  private readonly handle = Effect.fn("BrowserSession.handle")(function* (
+    this: BrowserSession,
+    request: Request,
+  ) {
     if (request.method === "GET") {
-      return Response.json({ state: (await this.state.storage.get<unknown>("state")) ?? null });
+      const stored = yield* Effect.tryPromise({
+        try: () => this.state.storage.get<unknown>(WORKFLOW_SOURCE_KEY),
+        catch: () => new BrowserSessionStorageError({ operation: "read" }),
+      });
+      if (stored === undefined) return Response.json(WorkflowSourceResponse.make({ source: null }));
+      const source = yield* Schema.decodeUnknownEffect(Schema.String)(stored).pipe(
+        Effect.mapError(() => new BrowserSessionStorageError({ operation: "read" })),
+      );
+      return Response.json(WorkflowSourceResponse.make({ source }));
     }
 
     if (request.method === "PUT") {
-      const value: unknown = await request.json();
-      await this.state.storage.put("state", value);
+      const body = yield* Effect.tryPromise({
+        try: () => request.json(),
+        catch: () => new BrowserSessionRequestError({ message: "Request body must be JSON" }),
+      });
+      const update = yield* Schema.decodeUnknownEffect(SaveWorkflowSourceRequest)(body).pipe(
+        Effect.mapError(
+          () => new BrowserSessionRequestError({ message: "Request must contain JSONC source" }),
+        ),
+      );
+      const parsed = parseWorkflowDocument(update.source);
+      if (Result.isFailure(parsed)) {
+        return yield* Effect.fail(
+          new BrowserSessionRequestError({ message: parsed.failure.message }),
+        );
+      }
+      yield* Effect.tryPromise({
+        try: () => this.state.storage.put(WORKFLOW_SOURCE_KEY, update.source),
+        catch: () => new BrowserSessionStorageError({ operation: "write" }),
+      });
       return Response.json({ ok: true });
     }
 
     if (request.method === "DELETE") {
-      await this.state.storage.deleteAll();
+      yield* Effect.tryPromise({
+        try: () => this.state.storage.deleteAll(),
+        catch: () => new BrowserSessionStorageError({ operation: "delete" }),
+      });
       return new Response(null, { status: 204 });
     }
 
@@ -88,7 +146,7 @@ export class BrowserSession {
       status: 405,
       headers: { Allow: "GET, PUT, DELETE" },
     });
-  }
+  });
 }
 
 /** Handle API requests and delegate all other routes to the Vite-built SPA. */

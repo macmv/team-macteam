@@ -1,0 +1,162 @@
+import { Result, Schema } from "effect";
+import { parse, type ParseError } from "jsonc-parser";
+import {
+  WorkflowDocument as WorkflowDocumentSchema,
+  type WorkflowDocument,
+  type WorkflowNode,
+} from "./workflow-schema.ts";
+
+export type { WorkflowDocument, WorkflowEdge, WorkflowNode } from "./workflow-schema.ts";
+
+/** A failure to parse or validate a workflow JSONC document. */
+export class ParseWorkflowDocumentError extends Schema.TaggedErrorClass<ParseWorkflowDocumentError>()(
+  "ParseWorkflowDocumentError",
+  { message: Schema.String, offset: Schema.optionalKey(Schema.Number) },
+) {}
+
+/** The result of parsing workflow JSONC. */
+export type ParseWorkflowDocumentResult = Result.Result<
+  WorkflowDocument,
+  ParseWorkflowDocumentError
+>;
+
+function parseError(message: string, offset?: number): ParseWorkflowDocumentError {
+  return offset === undefined
+    ? new ParseWorkflowDocumentError({ message })
+    : new ParseWorkflowDocumentError({ message, offset });
+}
+
+function validateGraph(document: WorkflowDocument): ParseWorkflowDocumentResult {
+  const nodeIds = new Set(document.nodes.map(({ id }) => id));
+  if (nodeIds.size !== document.nodes.length) {
+    return Result.fail(parseError("Node IDs must be unique"));
+  }
+  if (document.edges.some(({ source, target }) => !nodeIds.has(source) || !nodeIds.has(target))) {
+    return Result.fail(parseError("Every edge must reference existing nodes"));
+  }
+  return Result.succeed(document);
+}
+
+/** Parse an unknown JSONC string into a typed Effect Schema workflow document. */
+export function parseWorkflowDocument(source: string): ParseWorkflowDocumentResult {
+  const syntaxErrors: Array<ParseError> = [];
+  const input: unknown = parse(source, syntaxErrors, { allowTrailingComma: true });
+  const firstSyntaxError = syntaxErrors[0];
+  if (firstSyntaxError !== undefined) {
+    return Result.fail(parseError("Invalid JSONC syntax", firstSyntaxError.offset));
+  }
+
+  const decoded = Schema.decodeUnknownResult(WorkflowDocumentSchema)(input);
+  if (Result.isFailure(decoded)) {
+    return Result.fail(parseError(decoded.failure.message));
+  }
+  return validateGraph(decoded.success);
+}
+
+/** Serialize a workflow document into editable JSONC. */
+export function serializeWorkflowDocument(document: WorkflowDocument): string {
+  const value = {
+    schemaVersion: document.schemaVersion,
+    name: document.name,
+    nodes: document.nodes,
+    edges: document.edges,
+  };
+  return `// This JSONC document is the source of truth for the canvas.\n${JSON.stringify(value, null, 2)}\n`;
+}
+
+/** Construct a new node with defaults appropriate for its node type. */
+export function makeWorkflowNode(
+  type: WorkflowNode["type"],
+  id: string,
+  position: WorkflowNode["position"],
+): WorkflowNode {
+  switch (type) {
+    case "input":
+      return {
+        id,
+        type,
+        position,
+        data: {
+          label: "Jira issues",
+          description: "Import issues matching a JQL query",
+          input: { type: "jira", url: new URL("https://jira.example.com"), jql: "project = TEAM" },
+        },
+      };
+    case "connector":
+      return {
+        id,
+        type,
+        position,
+        data: {
+          label: "AI transform",
+          description: "Transform bound inputs with a model",
+          model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          prompt: "Summarize the supplied issues as a concise weekly update.",
+          bindings: [{ name: "issues", sourceNodeId: "input-jira", selector: "$" }],
+        },
+      };
+    case "output":
+      return {
+        id,
+        type,
+        position,
+        data: {
+          label: "Markdown report",
+          description: "Publish the transformed result",
+          output: { type: "text", format: "markdown" },
+        },
+      };
+  }
+}
+
+/** Initial JSONC shown when a browser has no saved workflow. */
+export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of truth for the canvas.
+{
+  "schemaVersion": 1,
+  "name": "Weekly issue report",
+  "nodes": [
+    {
+      "id": "input-jira",
+      "type": "input",
+      "position": { "x": 40, "y": 180 },
+      "data": {
+        "label": "Jira issues",
+        "description": "Import issues matching a JQL query",
+        "input": {
+          "type": "jira",
+          "url": "https://jira.example.com",
+          "jql": "project = TEAM AND updated >= -7d"
+        }
+      }
+    },
+    {
+      "id": "connector-summary",
+      "type": "connector",
+      "position": { "x": 340, "y": 180 },
+      "data": {
+        "label": "Summarize issues",
+        "description": "Create a concise weekly update",
+        "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "prompt": "Summarize the supplied issues as a concise weekly update.",
+        "bindings": [
+          { "name": "issues", "sourceNodeId": "input-jira", "selector": "$" }
+        ]
+      }
+    },
+    {
+      "id": "output-report",
+      "type": "output",
+      "position": { "x": 650, "y": 180 },
+      "data": {
+        "label": "Markdown report",
+        "description": "Publish the transformed result",
+        "output": { "type": "text", "format": "markdown" }
+      }
+    }
+  ],
+  "edges": [
+    { "id": "jira-summary", "source": "input-jira", "target": "connector-summary" },
+    { "id": "summary-report", "source": "connector-summary", "target": "output-report" }
+  ]
+}
+`;
