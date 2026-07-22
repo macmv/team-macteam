@@ -402,7 +402,7 @@ export function makeWorkflowNode(
         type,
         position,
         data: {
-          label: "Demo issues",
+          label: "Jira",
           description: "Use built-in issue data without an external connection",
           input: { type: "jira", url: new URL("https://jira.example.com"), jql: "project = TEAM" },
         },
@@ -508,7 +508,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
       "type": "connector",
       "position": { "x": 640, "y": 560 },
       "data": {
-        "label": "Query demo logs",
+        "label": "Query Datadog",
         "connectorType": "query-logs",
         "bindings": []
       }

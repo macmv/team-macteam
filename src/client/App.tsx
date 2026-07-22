@@ -322,7 +322,10 @@ function WorkflowEditor({
                 data: {
                   ...node.data,
                   model: String(value),
-                  label: modelDisplayName(String(value)),
+                  label:
+                    node.data.label === "AI transform"
+                      ? modelDisplayName(String(value))
+                      : node.data.label,
                 },
               };
             }
@@ -332,7 +335,10 @@ function WorkflowEditor({
                 data: {
                   ...node.data,
                   model: String(value),
-                  label: modelDisplayName(String(value)),
+                  label:
+                    node.data.label === "AI Decider"
+                      ? modelDisplayName(String(value))
+                      : node.data.label,
                 },
               };
             }
@@ -878,7 +884,7 @@ function WorkflowEditor({
                 <SettingDropdown
                   value={selectedNode.data.input.type}
                   options={[
-                    { value: "jira", label: "Demo issues" },
+                    { value: "jira", label: "Jira" },
                     { value: "workers-observability", label: "Workers Observability" },
                   ]}
                   onChange={(value) => updateSelectedNode("inputType", value)}
@@ -914,7 +920,7 @@ function WorkflowEditor({
                       value={selectedNode.data.connectorType}
                       options={[
                         { value: "ai-transform", label: "AI Transform" },
-                        { value: "query-logs", label: "Query demo logs" },
+                        { value: "query-logs", label: "Query Datadog" },
                       ]}
                       onChange={(value) => updateSelectedNode("connectorType", value)}
                     />
