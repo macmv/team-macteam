@@ -760,6 +760,16 @@ button {
   line-height: 1.45;
 }
 
+.panel__description {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.panel__description + .panel__hint {
+  margin-top: 7px;
+}
+
 .palette__items {
   display: grid;
   gap: 8px;

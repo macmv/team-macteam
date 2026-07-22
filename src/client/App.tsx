@@ -4,9 +4,10 @@ import {
   applyNodeChanges,
   Background,
   BackgroundVariant,
+  ControlButton,
   Controls,
-  Panel as ReactFlowPanel,
   MarkerType,
+  Panel as ReactFlowPanel,
   Position,
   ReactFlow,
   ReactFlowProvider,
@@ -380,6 +381,9 @@ function WorkflowEditor({
           <span>01</span>
           <h2>Steps</h2>
         </div>
+        <p className="panel__description">
+          Build AI-powered workflows that turn your inputs into useful, automated results.
+        </p>
         <p className="panel__hint">Drag a step onto the canvas.</p>
         <div className="palette__items">
           {PALETTE.map((item) => (
@@ -467,10 +471,15 @@ function WorkflowEditor({
             maxZoom={2}
           >
             <Background color="#d4d4d4" gap={24} size={1} variant={BackgroundVariant.Dots} />
-            <Controls
-              showInteractive={false}
-              onFitView={() => void fitView({ duration: 300, padding: 0.2 })}
-            />
+            <Controls showFitView={false} showInteractive={false}>
+              <ControlButton
+                aria-label="Center workflow"
+                title="Center workflow"
+                onClick={() => void fitView({ duration: 300, padding: 0.2 })}
+              >
+                <span aria-hidden="true">⌾</span>
+              </ControlButton>
+            </Controls>
             {editingConnections && selectedNode !== undefined && (
               <ReactFlowPanel position="top-center">
                 <div className="connection-picking-hint">
