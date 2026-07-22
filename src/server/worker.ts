@@ -11,6 +11,7 @@ import type { JsonValue, WorkflowRequest } from "./workflow.ts";
 
 type AssetsBinding = { fetch(request: Request): Promise<Response> };
 type BrowserSessionNamespace = DurableObjectNamespace;
+export type WorkflowAiMessage = { readonly role: "user" | "assistant"; readonly content: string };
 export type WorkflowActionRecord = {
   readonly id: string;
   readonly invocation: number;
@@ -21,6 +22,7 @@ export type WorkflowActionRecord = {
   readonly startedAt?: string;
   readonly completedAt?: string;
   readonly error?: string;
+  readonly aiMessages?: ReadonlyArray<WorkflowAiMessage>;
 };
 
 type WorkflowInstanceRecord = {

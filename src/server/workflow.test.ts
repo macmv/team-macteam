@@ -358,15 +358,81 @@ describe("WorkflowRunner", () => {
       expect.objectContaining({ id: "instance-id:3", nodeId: "decide", invocation: 3 }),
       expect.objectContaining({ id: "instance-id:4", nodeId: "done", invocation: 4 }),
     ]);
+    expect(actionUpdates.filter(({ nodeId }) => nodeId === "decide")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          aiMessages: [
+            expect.objectContaining({
+              role: "user",
+              content: expect.stringContaining("Possible outputs:"),
+            }),
+            { role: "assistant", content: '{"nextInstanceId":"loop"}' },
+          ],
+        }),
+        expect.objectContaining({
+          aiMessages: [
+            expect.objectContaining({
+              role: "user",
+              content: expect.stringContaining("Possible outputs:"),
+            }),
+            { role: "assistant", content: '{"nextInstanceId":"done"}' },
+          ],
+        }),
+      ]),
+    );
     expect(fetchMock).not.toHaveBeenCalled();
     expect(aiRun).toHaveBeenCalledWith(
       "@cf/test/model",
       expect.objectContaining({
         prompt: expect.stringMatching(
-          /Possible outputs:[\s\S]*"instanceId": "loop"[\s\S]*"instanceId": "done"/,
+          /Possible outputs:[\s\S]*"instanceId": "loop"[\s\S]*"instanceId": "done"[\s\S]*Emit only the raw JSON object: no Markdown, no code fences, no commentary, and no text before or after the JSON\./,
         ),
       }),
     );
+  });
+
+  it("includes the decider response when it is not valid JSON", async () => {
+    const invalidDocument: WorkflowDocument = {
+      schemaVersion: 1,
+      name: "Invalid JSON decision",
+      nodes: [
+        {
+          id: "decide",
+          type: "decider",
+          position: { x: 0, y: 0 },
+          data: { label: "Choose", model: "@cf/test/model", prompt: "Choose." },
+        },
+        {
+          id: "allowed",
+          type: "output",
+          position: { x: 100, y: 0 },
+          data: { label: "Allowed", description: "", output: { type: "text", format: "markdown" } },
+        },
+      ],
+      edges: [{ id: "choice", source: "decide", target: "allowed" }],
+    };
+    const env = {
+      AI: { run: vi.fn().mockResolvedValue({ response: "I choose allowed." }) },
+    } as unknown as Env;
+    const step = {
+      do: async (_name: string, _config: unknown, callback: () => Promise<string>) => callback(),
+    } as unknown as WorkflowStep;
+
+    await expect(
+      new WorkflowRunner({} as ExecutionContext, env).run(
+        {
+          payload: {
+            browserSessionId: "browser-id",
+            source: JSON.stringify(invalidDocument),
+            payload: null,
+          },
+          timestamp: new Date(),
+          instanceId: "instance-id",
+          workflowName: "workflow-runner",
+        },
+        step,
+      ),
+    ).rejects.toThrow("Decider decide did not return valid JSON. Response: I choose allowed.");
   });
 
   it("fails when a decider returns an instance ID that is not an outgoing choice", async () => {

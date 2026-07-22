@@ -18,7 +18,7 @@ import {
   type WorkersObservabilityInput,
 } from "../shared/workflow-schema.ts";
 import type { Env } from "./worker.ts";
-import type { WorkflowActionRecord } from "./worker.ts";
+import type { WorkflowActionRecord, WorkflowAiMessage } from "./worker.ts";
 import { buildConnectorPrompt } from "./connector-prompt.ts";
 
 export type JsonValue =
@@ -37,6 +37,7 @@ export type WorkflowRequest = {
 };
 
 type NodeResults = Record<string, JsonValue>;
+type RecordAiExchange = (messages: ReadonlyArray<WorkflowAiMessage>) => void;
 
 const REMOTE_STEP = {
   retries: { limit: 3, delay: "2 seconds", backoff: "exponential" },
@@ -84,6 +85,11 @@ function aiGatewayResult(body: JsonValue): JsonValue {
   const first = body.choices[0];
   if (!isJsonRecord(first) || !isJsonRecord(first.message)) return body;
   return typeof first.message.content === "string" ? first.message.content : body;
+}
+
+function aiMessageContent(value: unknown): string {
+  if (typeof value === "string") return value;
+  return JSON.stringify(value, null, 2) ?? String(value);
 }
 
 function apiEndpoint(base: URL, path: string): URL {
@@ -205,6 +211,7 @@ async function runConnector(
   document: WorkflowDocument,
   results: NodeResults,
   env: Env,
+  recordExchange: RecordAiExchange,
 ): Promise<JsonValue> {
   const explicitBindings = Object.fromEntries(
     node.data.bindings.map(({ name, sourceNodeId, selector }) => [
@@ -230,10 +237,22 @@ async function runConnector(
       query: { model: AI_GATEWAY_AUTO_MODEL, messages: [{ role: "user", content: prompt }] },
     });
     const body = await responseJson(response, "AI Gateway dynamic route");
-    return aiGatewayResult(body);
+    const result = aiGatewayResult(body);
+    recordExchange([
+      { role: "user", content: prompt },
+      { role: "assistant", content: aiMessageContent(result) },
+    ]);
+    return result;
   }
   const response = (await env.AI.run(node.data.model, { prompt })) as Record<string, unknown>;
-  return (typeof response.response === "string" ? response.response : response) as JsonValue;
+  const result = (
+    typeof response.response === "string" ? response.response : response
+  ) as JsonValue;
+  recordExchange([
+    { role: "user", content: prompt },
+    { role: "assistant", content: aiMessageContent(result) },
+  ]);
+  return result;
 }
 
 function availableIncomingResults(
@@ -253,6 +272,7 @@ async function runDecider(
   document: WorkflowDocument,
   results: NodeResults,
   env: Env,
+  recordExchange: RecordAiExchange,
 ): Promise<string> {
   const choices = document.edges
     .filter(({ source }) => source === node.id)
@@ -268,7 +288,7 @@ ${JSON.stringify(availableIncomingResults(node.id, document, results), null, 2)}
 Possible outputs:
 ${JSON.stringify(choices, null, 2)}
 
-Respond with JSON only, using exactly this shape: {"nextInstanceId":"<instanceId>"}. The value must be one of the instanceId values listed in Possible outputs.`;
+Your entire response must be a single valid JSON object using exactly this shape: {"nextInstanceId":"<instanceId>"}. The value must be one of the instanceId values listed in Possible outputs. Emit only the raw JSON object: no Markdown, no code fences, no commentary, and no text before or after the JSON.`;
   const response = (await env.AI.run(node.data.model, { prompt })) as unknown;
   const body =
     response !== null &&
@@ -277,12 +297,19 @@ Respond with JSON only, using exactly this shape: {"nextInstanceId":"<instanceId
     "response" in response
       ? (response as { response: unknown }).response
       : response;
+  recordExchange([
+    { role: "user", content: prompt },
+    { role: "assistant", content: aiMessageContent(body) },
+  ]);
 
   let decision: unknown;
   try {
     decision = typeof body === "string" ? JSON.parse(body) : body;
   } catch {
-    throw new Error(`Decider ${node.id} did not return valid JSON`);
+    const responseText = typeof body === "string" ? body : JSON.stringify(body);
+    throw new Error(
+      `Decider ${node.id} did not return valid JSON.`,
+    );
   }
   const nextInstanceId =
     decision !== null &&
@@ -514,6 +541,8 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
         nodeType: node.type,
         label: node.data.label,
       } as const;
+      const aiMessages: WorkflowAiMessage[] = [];
+      const recordExchange: RecordAiExchange = (messages) => aiMessages.push(...messages);
       await recordAction(this.env, event.payload.browserSessionId, event.instanceId, {
         ...baseAction,
         status: "queued",
@@ -539,10 +568,18 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
                 result = await runInput(node, this.env);
                 break;
               case "connector":
-                result = await runConnector(node, document, results, this.env);
+                result = await runConnector(node, document, results, this.env, recordExchange);
                 break;
               case "decider":
-                result = { nextInstanceId: await runDecider(node, document, results, this.env) };
+                result = {
+                  nextInstanceId: await runDecider(
+                    node,
+                    document,
+                    results,
+                    this.env,
+                    recordExchange,
+                  ),
+                };
                 break;
               case "output":
                 result = await runOutput(node, document, results, this.env);
@@ -557,6 +594,7 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
             status: "failed",
             completedAt: new Date().toISOString(),
             error: cause instanceof Error ? cause.message : String(cause),
+            ...(aiMessages.length > 0 ? { aiMessages } : {}),
           });
           throw cause;
         });
@@ -564,6 +602,7 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
         ...baseAction,
         status: "completed",
         completedAt: new Date().toISOString(),
+        ...(aiMessages.length > 0 ? { aiMessages } : {}),
       });
       return JSON.parse(resultJson) as JsonValue;
     };
