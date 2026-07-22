@@ -257,7 +257,13 @@ function WorkflowEditor({
   const onNodesChange = useCallback(
     (changes: Array<NodeChange<FlowNode>>) => {
       if (document === undefined) return;
-      const nodes = applyNodeChanges(changes, document.nodes.map(toFlowNode)).map(fromFlowNode);
+      const persistedChanges = changes.filter(
+        ({ type }) => type === "position" || type === "remove",
+      );
+      if (persistedChanges.length === 0) return;
+      const nodes = applyNodeChanges(persistedChanges, document.nodes.map(toFlowNode)).map(
+        fromFlowNode,
+      );
       updateDocument({ ...document, nodes });
     },
     [document, updateDocument],
@@ -266,7 +272,12 @@ function WorkflowEditor({
   const onEdgesChange = useCallback(
     (changes: Array<EdgeChange<WorkflowEdge>>) => {
       if (document === undefined) return;
-      updateDocument({ ...document, edges: applyEdgeChanges(changes, [...document.edges]) });
+      const persistedChanges = changes.filter(({ type }) => type === "remove");
+      if (persistedChanges.length === 0) return;
+      updateDocument({
+        ...document,
+        edges: applyEdgeChanges(persistedChanges, [...document.edges]),
+      });
     },
     [document, updateDocument],
   );
