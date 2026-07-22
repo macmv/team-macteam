@@ -1,5 +1,9 @@
 import { Effect, Result, Schema } from "effect";
-import { SaveWorkflowSourceRequest, WorkflowSourceResponse } from "../shared/workflow-schema.ts";
+import {
+  AssistantConversationHistory,
+  SaveWorkflowSourceRequest,
+  WorkflowSourceResponse,
+} from "../shared/workflow-schema.ts";
 import {
   formatWorkflowForEditor,
   layoutWorkflowAsTree,
@@ -10,6 +14,8 @@ import { accessConfig, verifyAccessJwt, type AccessIdentity } from "./access.ts"
 const BROWSER_COOKIE = "__Host-team_browser";
 const WORKFLOW_SOURCE_KEY = "workflowSource";
 const WORKFLOW_INSTANCES_KEY = "workflowInstances";
+const ASSISTANT_HISTORY_KEY = "assistantHistory";
+const MAX_SAVED_CHAT_MESSAGES = 50;
 
 export { WorkflowRunner } from "./workflow.ts";
 import type { JsonValue, WorkflowRequest } from "./workflow.ts";
@@ -523,6 +529,45 @@ export class BrowserSession {
     request: Request,
   ) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/assistant-history") {
+      if (request.method === "GET") {
+        const stored = yield* Effect.tryPromise({
+          try: () => this.state.storage.get<unknown>(ASSISTANT_HISTORY_KEY),
+          catch: () => new BrowserSessionStorageError({ operation: "read" }),
+        });
+        if (stored === undefined) {
+          return Response.json(AssistantConversationHistory.make({ workflow: [], text: [] }));
+        }
+        const history = yield* Schema.decodeUnknownEffect(AssistantConversationHistory)(
+          stored,
+        ).pipe(Effect.mapError(() => new BrowserSessionStorageError({ operation: "read" })));
+        return Response.json(history);
+      }
+      if (request.method === "PUT") {
+        const body = yield* Effect.tryPromise({
+          try: () => request.json(),
+          catch: () => new BrowserSessionRequestError({ message: "Request body must be JSON" }),
+        });
+        const history = yield* Schema.decodeUnknownEffect(AssistantConversationHistory)(body).pipe(
+          Effect.mapError(
+            () => new BrowserSessionRequestError({ message: "Invalid assistant history" }),
+          ),
+        );
+        yield* Effect.tryPromise({
+          try: () =>
+            this.state.storage.put(
+              ASSISTANT_HISTORY_KEY,
+              AssistantConversationHistory.make({
+                workflow: history.workflow.slice(-MAX_SAVED_CHAT_MESSAGES),
+                text: history.text.slice(-MAX_SAVED_CHAT_MESSAGES),
+              }),
+            ),
+          catch: () => new BrowserSessionStorageError({ operation: "write" }),
+        });
+        return Response.json({ ok: true });
+      }
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, PUT" } });
+    }
     if (url.pathname === "/instances") {
       if (request.method === "GET") {
         const records = yield* Effect.tryPromise({
@@ -675,6 +720,10 @@ export default {
     }
 
     if (url.pathname === "/api/browser-session") {
+      return handleBrowserSession(request, env);
+    }
+
+    if (url.pathname === "/api/assistant-history") {
       return handleBrowserSession(request, env);
     }
 

@@ -2,6 +2,37 @@ export type ChatMessage = { readonly role: "user" | "assistant"; readonly conten
 export type AssistantMode = "workflow" | "text";
 
 export type ChatResponse = { readonly message: string; readonly source?: string };
+export type ConversationHistory = Record<AssistantMode, ReadonlyArray<ChatMessage>>;
+
+function chatMessages(value: unknown): ReadonlyArray<ChatMessage> {
+  return Array.isArray(value)
+    ? value.filter(
+        (item): item is ChatMessage =>
+          typeof item === "object" &&
+          item !== null &&
+          ((item as ChatMessage).role === "user" || (item as ChatMessage).role === "assistant") &&
+          typeof (item as ChatMessage).content === "string",
+      )
+    : [];
+}
+
+/** Restore CascadeAI conversations for this browser session. */
+export async function loadChatHistory(): Promise<ConversationHistory> {
+  const response = await fetch("/api/assistant-history");
+  if (!response.ok) throw new Error(`Chat history returned HTTP ${response.status}`);
+  const body = (await response.json()) as { workflow?: unknown; text?: unknown };
+  return { workflow: chatMessages(body.workflow), text: chatMessages(body.text) };
+}
+
+/** Persist CascadeAI conversations for this browser session. */
+export async function saveChatHistory(history: ConversationHistory): Promise<void> {
+  const response = await fetch("/api/assistant-history", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(history),
+  });
+  if (!response.ok) throw new Error(`Chat history returned HTTP ${response.status}`);
+}
 
 /** Ask the workflow assistant a question, including the live canvas as context. */
 export async function chatWithWorkflow(

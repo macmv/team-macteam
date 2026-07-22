@@ -766,9 +766,12 @@ function WorkflowEditor({
             <span aria-hidden="true">✦</span> AI assistant
           </button>
         </div>
-        {showAssistant ? (
+        <div hidden={!showAssistant}>
           <WorkflowChat source={source} onSourceChange={onSourceChange} />
-        ) : !showSource && document !== undefined && selectedNode !== undefined ? (
+        </div>
+        {showAssistant ? null : !showSource &&
+          document !== undefined &&
+          selectedNode !== undefined ? (
           <div className="node-settings">
             <div className="node-settings__header">
               <h2>{selectedNode.data.label}</h2>

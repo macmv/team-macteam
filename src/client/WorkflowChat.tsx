@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { chatWithWorkflow, type AssistantMode, type ChatMessage } from "./ai-chat.ts";
+import {
+  chatWithWorkflow,
+  loadChatHistory,
+  saveChatHistory,
+  type AssistantMode,
+  type ChatMessage,
+} from "./ai-chat.ts";
 
 type WorkflowChatProps = {
   readonly source: string;
@@ -26,9 +32,40 @@ export function WorkflowChat({ source, onSourceChange }: WorkflowChatProps) {
     Record<AssistantMode, ReadonlyArray<DisplayMessage>>
   >({ workflow: [WELCOME.workflow], text: [WELCOME.text] });
   const [draft, setDraft] = useState("");
+  const [isHistoryLoaded, setIsHistoryLoaded] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string>();
   const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void loadChatHistory()
+      .then((history) => {
+        if (!active) return;
+        setConversations((current) => ({
+          workflow: [WELCOME.workflow, ...history.workflow, ...current.workflow.slice(1)],
+          text: [WELCOME.text, ...history.text, ...current.text.slice(1)],
+        }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsHistoryLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isHistoryLoaded) return;
+    const timeout = window.setTimeout(() => {
+      void saveChatHistory({
+        workflow: conversations.workflow.slice(1).map(({ role, content }) => ({ role, content })),
+        text: conversations.text.slice(1).map(({ role, content }) => ({ role, content })),
+      }).catch(() => {});
+    }, 300);
+    return () => window.clearTimeout(timeout);
+  }, [conversations, isHistoryLoaded]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });

@@ -260,3 +260,14 @@ export type SaveWorkflowSourceRequest = typeof SaveWorkflowSourceRequest.Type;
 export const WorkflowSourceResponse = Schema.Struct({ source: Schema.NullOr(Schema.String) });
 /** Response containing the JSONC source persisted for a browser. */
 export type WorkflowSourceResponse = typeof WorkflowSourceResponse.Type;
+
+/** One persisted CascadeAI conversation message. */
+export const AssistantChatMessage = Schema.Struct({
+  role: Schema.Literals(["user", "assistant"]),
+  content: Schema.String,
+});
+/** Browser-scoped CascadeAI history, separated by assistant mode. */
+export const AssistantConversationHistory = Schema.Struct({
+  workflow: Schema.Array(AssistantChatMessage),
+  text: Schema.Array(AssistantChatMessage),
+});

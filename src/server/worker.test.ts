@@ -7,7 +7,7 @@ vi.mock("cloudflare:workers", () => ({ WorkflowEntrypoint: class {} }));
 import worker, { type Env } from "./worker.ts";
 
 function createEnv(source: string | null = INITIAL_WORKFLOW_SOURCE, extra: Partial<Env> = {}) {
-  const fetch = vi.fn(() => Promise.resolve(Response.json({ source })));
+  const fetch = vi.fn((_request: Request) => Promise.resolve(Response.json({ source })));
   const get = vi.fn(() => ({ fetch }));
   const idFromName = vi.fn((name: string) => name as unknown as DurableObjectId);
   const status = vi.fn(() => Promise.resolve({ status: "running" }));
@@ -115,6 +115,14 @@ describe("worker", () => {
 
     expect(idFromName).toHaveBeenCalledWith(`v1:${browserId}`);
     expect(response.headers.has("Set-Cookie")).toBe(false);
+  });
+
+  it("routes CascadeAI history through the browser session", async () => {
+    const { env, fetch } = createEnv();
+    await worker.fetch(new Request("https://example.com/api/assistant-history"), env);
+
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0]?.[0].url).toBe("https://example.com/api/assistant-history");
   });
 
   it("starts a workflow from a POST request", async () => {
