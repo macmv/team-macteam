@@ -193,26 +193,8 @@ button {
   white-space: nowrap;
 }
 
-.inspector {
-  display: grid;
-  gap: 12px;
-  margin-top: 28px;
-  border-top: 1px solid #111111;
-  padding-top: 16px;
-}
-
-.inspector label {
-  display: grid;
-  gap: 5px;
-  color: #555555;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.inspector input,
-.inspector textarea {
+.setting-row input,
+.setting-row textarea {
   width: 100%;
   resize: vertical;
   border: 1px solid #b8b8b8;
@@ -226,14 +208,102 @@ button {
   text-transform: none;
 }
 
-.inspector input:focus,
-.inspector textarea:focus {
+.setting-row input:focus,
+.setting-row textarea:focus {
   border-color: #111111;
   box-shadow: 2px 2px 0 #111111;
 }
 
 .delete-button {
   margin-top: 2px;
+}
+
+.node-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.sidebar-empty {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  gap: 7px;
+  color: #777777;
+  text-align: center;
+}
+
+.sidebar-empty strong {
+  color: #111111;
+  font-size: 13px;
+}
+
+.sidebar-empty span {
+  max-width: 220px;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.node-settings__header {
+  display: grid;
+  gap: 4px;
+  border-bottom: 1px solid #111111;
+  padding-bottom: 18px;
+}
+.node-settings__header span,
+.node-settings__header small {
+  color: #777777;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  text-transform: uppercase;
+}
+.node-settings__header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.setting-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+.setting-row > span {
+  min-width: 0;
+  flex: 1;
+}
+.setting-row strong,
+.setting-row small {
+  display: block;
+}
+.setting-row strong {
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+.setting-row small {
+  color: #777777;
+  font-size: 10px;
+  font-style: italic;
+  line-height: 1.35;
+}
+.setting-row > input:not([type="checkbox"]),
+.setting-row > textarea {
+  width: 52%;
+  flex: 0 0 52%;
+}
+.setting-row--checkbox {
+  align-items: center;
+  cursor: pointer;
+}
+.setting-row--checkbox input {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  border: 1px solid #111111;
+  background: #ffffff;
+}
+.setting-row--checkbox input:checked {
+  background: #111111;
+  box-shadow: inset 0 0 0 4px #ffffff;
 }
 
 .canvas {

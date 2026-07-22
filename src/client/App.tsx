@@ -59,12 +59,91 @@ function updateWorkflowNodeText(
   }
 }
 
+function updateWorkflowNodeDetail(
+  node: WorkflowNode,
+  field: string,
+  value: string | boolean,
+): WorkflowNode {
+  switch (node.type) {
+    case "input":
+      if (node.data.input.type === "jira") {
+        if (field === "jql")
+          return {
+            ...node,
+            data: { ...node.data, input: { ...node.data.input, jql: String(value) } },
+          };
+      } else {
+        if (field === "accountId")
+          return {
+            ...node,
+            data: { ...node.data, input: { ...node.data.input, accountId: String(value) } },
+          };
+        if (field === "query")
+          return {
+            ...node,
+            data: { ...node.data, input: { ...node.data.input, query: String(value) } },
+          };
+      }
+      return node;
+    case "connector":
+      if (field === "model") return { ...node, data: { ...node.data, model: String(value) } };
+      if (field === "prompt") return { ...node, data: { ...node.data, prompt: String(value) } };
+      return node;
+    case "output":
+      if (node.data.output.type === "csv") {
+        if (field === "delimiter")
+          return {
+            ...node,
+            data: { ...node.data, output: { ...node.data.output, delimiter: String(value) } },
+          };
+        if (field === "includeHeaders")
+          return {
+            ...node,
+            data: { ...node.data, output: { ...node.data.output, includeHeaders: Boolean(value) } },
+          };
+      } else if (node.data.output.type === "emails") {
+        if (field === "subject")
+          return {
+            ...node,
+            data: { ...node.data, output: { ...node.data.output, subject: String(value) } },
+          };
+        if (field === "recipients")
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              output: {
+                ...node.data.output,
+                recipients: String(value)
+                  .split(",")
+                  .map((recipient) => recipient.trim())
+                  .filter(Boolean),
+              },
+            },
+          };
+      } else if (node.data.output.type === "site" && field === "projectName") {
+        return {
+          ...node,
+          data: { ...node.data, output: { ...node.data.output, projectName: String(value) } },
+        };
+      }
+      return node;
+  }
+}
+
 type WorkflowEditorProps = {
   readonly source: string;
   readonly onSourceChange: (source: string) => void;
+  readonly showSource: boolean;
+  readonly onShowSourceChange: (showSource: boolean) => void;
 };
 
-function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
+function WorkflowEditor({
+  source,
+  onSourceChange,
+  showSource,
+  onShowSourceChange,
+}: WorkflowEditorProps) {
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
   const { screenToFlowPosition } = useReactFlow<FlowNode, WorkflowEdge>();
@@ -115,17 +194,22 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
       );
       updateDocument({ ...document, nodes: [...document.nodes, node] });
       setSelectedNodeId(id);
+      onShowSourceChange(false);
     },
-    [document, screenToFlowPosition, updateDocument],
+    [document, onShowSourceChange, screenToFlowPosition, updateDocument],
   );
 
   const updateSelectedNode = useCallback(
-    (field: "label" | "description", value: string) => {
+    (field: string, value: string | boolean) => {
       if (document === undefined || selectedNode === undefined) return;
       updateDocument({
         ...document,
         nodes: document.nodes.map((node) =>
-          node.id === selectedNode.id ? updateWorkflowNodeText(node, field, value) : node,
+          node.id === selectedNode.id
+            ? field === "label" || field === "description"
+              ? updateWorkflowNodeText(node, field, String(value))
+              : updateWorkflowNodeDetail(node, field, value)
+            : node,
         ),
       });
     },
@@ -172,33 +256,6 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
             </button>
           ))}
         </div>
-
-        {selectedNode !== undefined && (
-          <section className="inspector">
-            <div className="panel__heading">
-              <span>02</span>
-              <h2>Selected</h2>
-            </div>
-            <label>
-              Label
-              <input
-                value={selectedNode.data.label}
-                onChange={(event) => updateSelectedNode("label", event.target.value)}
-              />
-            </label>
-            <label>
-              Description
-              <textarea
-                rows={3}
-                value={selectedNode.data.description}
-                onChange={(event) => updateSelectedNode("description", event.target.value)}
-              />
-            </label>
-            <button className="delete-button" type="button" onClick={deleteSelectedNode}>
-              Delete step
-            </button>
-          </section>
-        )}
       </aside>
 
       <section className="canvas" aria-label="Workflow canvas">
@@ -223,8 +280,10 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
             }}
-            onNodeClick={(_event, node) => setSelectedNodeId(node.id)}
-            onPaneClick={() => setSelectedNodeId(undefined)}
+            onNodeClick={(_event, node) => {
+              setSelectedNodeId(node.id);
+              onShowSourceChange(false);
+            }}
             fitView
             minZoom={0.25}
             maxZoom={2}
@@ -237,29 +296,172 @@ function WorkflowEditor({ source, onSourceChange }: WorkflowEditorProps) {
       </section>
 
       <aside className="source panel">
-        <div className="panel__heading source__heading">
-          <span>03</span>
-          <h2>JSONC source</h2>
-          <i className={Result.isSuccess(parsed) ? "is-valid" : "is-invalid"}>
-            {Result.isSuccess(parsed) ? "Valid" : "Invalid"}
-          </i>
-        </div>
-        <p className="panel__hint">Edit the document directly or use the canvas.</p>
-        <textarea
-          aria-label="Workflow JSONC source"
-          className="source__editor"
-          spellCheck={false}
-          value={source}
-          onChange={(event) => onSourceChange(event.target.value)}
-        />
-        {Result.isFailure(parsed) && (
-          <div className="source__error" role="alert">
-            {parsed.failure.message}
-            {parsed.failure.offset === undefined ? "" : ` at offset ${parsed.failure.offset}`}
+        {!showSource && selectedNode !== undefined ? (
+          <div className="node-settings">
+            <div className="node-settings__header">
+              <span>{selectedNode.type}</span>
+              <h2>{selectedNode.data.label}</h2>
+              <small>{selectedNode.id}</small>
+            </div>
+            <SettingField label="Name" description="The title shown on the canvas">
+              <input
+                value={selectedNode.data.label}
+                onChange={(event) => updateSelectedNode("label", event.target.value)}
+              />
+            </SettingField>
+            <SettingField label="Description" description="A short explanation of this step">
+              <textarea
+                rows={3}
+                value={selectedNode.data.description}
+                onChange={(event) => updateSelectedNode("description", event.target.value)}
+              />
+            </SettingField>
+            {selectedNode.type === "input" && selectedNode.data.input.type === "jira" && (
+              <SettingField label="JQL" description="Issues to import from Jira">
+                <textarea
+                  rows={4}
+                  value={selectedNode.data.input.jql}
+                  onChange={(event) => updateSelectedNode("jql", event.target.value)}
+                />
+              </SettingField>
+            )}
+            {selectedNode.type === "input" &&
+              selectedNode.data.input.type === "workers-observability" && (
+                <>
+                  <SettingField label="Account ID" description="Cloudflare account to query">
+                    <input
+                      value={selectedNode.data.input.accountId}
+                      onChange={(event) => updateSelectedNode("accountId", event.target.value)}
+                    />
+                  </SettingField>
+                  <SettingField label="Query" description="Workers Observability query">
+                    <textarea
+                      rows={5}
+                      value={selectedNode.data.input.query}
+                      onChange={(event) => updateSelectedNode("query", event.target.value)}
+                    />
+                  </SettingField>
+                </>
+              )}
+            {selectedNode.type === "connector" && (
+              <>
+                <SettingField label="Model" description="Workers AI model identifier">
+                  <input
+                    value={selectedNode.data.model}
+                    onChange={(event) => updateSelectedNode("model", event.target.value)}
+                  />
+                </SettingField>
+                <SettingField label="Prompt" description="Instructions sent to the model">
+                  <textarea
+                    rows={7}
+                    value={selectedNode.data.prompt}
+                    onChange={(event) => updateSelectedNode("prompt", event.target.value)}
+                  />
+                </SettingField>
+              </>
+            )}
+            {selectedNode.type === "output" && selectedNode.data.output.type === "csv" && (
+              <>
+                <SettingField label="Delimiter" description="Character separating CSV values">
+                  <input
+                    value={selectedNode.data.output.delimiter}
+                    onChange={(event) => updateSelectedNode("delimiter", event.target.value)}
+                  />
+                </SettingField>
+                <label className="setting-row setting-row--checkbox">
+                  <span>
+                    <strong>Include headers</strong>
+                    <small>Add column names as the first row</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={selectedNode.data.output.includeHeaders}
+                    onChange={(event) => updateSelectedNode("includeHeaders", event.target.checked)}
+                  />
+                </label>
+              </>
+            )}
+            {selectedNode.type === "output" && selectedNode.data.output.type === "emails" && (
+              <>
+                <SettingField label="Recipients" description="Comma-separated email addresses">
+                  <textarea
+                    rows={3}
+                    value={selectedNode.data.output.recipients.join(", ")}
+                    onChange={(event) => updateSelectedNode("recipients", event.target.value)}
+                  />
+                </SettingField>
+                <SettingField label="Subject" description="Email subject line">
+                  <input
+                    value={selectedNode.data.output.subject}
+                    onChange={(event) => updateSelectedNode("subject", event.target.value)}
+                  />
+                </SettingField>
+              </>
+            )}
+            {selectedNode.type === "output" && selectedNode.data.output.type === "site" && (
+              <SettingField label="Project name" description="Name of the generated site">
+                <input
+                  value={selectedNode.data.output.projectName}
+                  onChange={(event) => updateSelectedNode("projectName", event.target.value)}
+                />
+              </SettingField>
+            )}
+            <button className="delete-button" type="button" onClick={deleteSelectedNode}>
+              Delete step
+            </button>
+          </div>
+        ) : showSource ? (
+          <>
+            <div className="panel__heading source__heading">
+              <span>03</span>
+              <h2>JSONC source</h2>
+              <i className={Result.isSuccess(parsed) ? "is-valid" : "is-invalid"}>
+                {Result.isSuccess(parsed) ? "Valid" : "Invalid"}
+              </i>
+            </div>
+            <p className="panel__hint">Edit the document directly or use the canvas.</p>
+            <textarea
+              aria-label="Workflow JSONC source"
+              className="source__editor"
+              spellCheck={false}
+              value={source}
+              onChange={(event) => onSourceChange(event.target.value)}
+            />
+            {Result.isFailure(parsed) && (
+              <div className="source__error" role="alert">
+                {parsed.failure.message}
+                {parsed.failure.offset === undefined ? "" : ` at offset ${parsed.failure.offset}`}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="sidebar-empty">
+            <strong>Select a step</strong>
+            <span>Click any node on the canvas to edit its settings.</span>
           </div>
         )}
       </aside>
     </div>
+  );
+}
+
+function SettingField({
+  label,
+  description,
+  children,
+}: {
+  readonly label: string;
+  readonly description: string;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <label className="setting-row">
+      <span>
+        <strong>{label}</strong>
+        <small>{description}</small>
+      </span>
+      {children}
+    </label>
   );
 }
 
@@ -268,6 +470,7 @@ type PersistenceState = "loading" | "saving" | "saved" | "error";
 /** Render the JSONC-backed workflow builder. */
 export function App() {
   const [source, setSource] = useState(INITIAL_WORKFLOW_SOURCE);
+  const [showSource, setShowSource] = useState(false);
   const [persistenceState, setPersistenceState] = useState<PersistenceState>("loading");
   const [isHydrated, setIsHydrated] = useState(false);
 
@@ -313,13 +516,21 @@ export function App() {
                   ? "Durable Object unavailable"
                   : "Saved for this browser"}
           </span>
+          <button type="button" onClick={() => setShowSource((visible) => !visible)}>
+            {showSource ? "Close source" : "Source"}
+          </button>
           <button type="button" onClick={() => setSource(INITIAL_WORKFLOW_SOURCE)}>
             Reset canvas
           </button>
         </div>
       </header>
       <ReactFlowProvider>
-        <WorkflowEditor source={source} onSourceChange={setSource} />
+        <WorkflowEditor
+          source={source}
+          onSourceChange={setSource}
+          showSource={showSource}
+          onShowSourceChange={setShowSource}
+        />
       </ReactFlowProvider>
     </div>
   );
