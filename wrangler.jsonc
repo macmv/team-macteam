@@ -5,9 +5,10 @@
   "compatibility_date": "2026-07-21",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
-  // Vite supplies the client output directory at build time. The worker uses
+  // The Cloudflare Vite plugin writes the client bundle here. The worker uses
   // this binding to serve the SPA for requests not handled by the API.
   "assets": {
+    "directory": "./dist/client",
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "single-page-application",
