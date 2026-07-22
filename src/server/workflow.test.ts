@@ -147,7 +147,16 @@ describe("WorkflowRunner", () => {
       }
       return Promise.resolve(Response.json({ success: true, result: {} }));
     });
-    const aiRun = vi.fn().mockResolvedValue({ response: "weekly report" });
+    const aiRun = vi
+      .fn()
+      .mockResolvedValue({
+        choices: [
+          {
+            finish_reason: "stop",
+            text: "I reviewed the inputs and prepared the report.assistantfinalweekly report",
+          },
+        ],
+      });
     const gatewayRun = vi
       .fn()
       .mockResolvedValue(Response.json({ choices: [{ message: { content: "weekly report" } }] }));
@@ -187,7 +196,11 @@ describe("WorkflowRunner", () => {
     expect(stepDo).toHaveBeenCalledTimes(8);
     expect(aiRun).toHaveBeenCalledWith(
       "@cf/test/model",
-      expect.objectContaining({ prompt: expect.stringContaining(SITE_AUTHORING_PROMPT) }),
+      expect.objectContaining({
+        prompt: expect.stringContaining(SITE_AUTHORING_PROMPT),
+        max_tokens: 1_024,
+        reasoning_effort: "low",
+      }),
     );
     expect(gatewayRun).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -197,6 +210,8 @@ describe("WorkflowRunner", () => {
           messages: [
             expect.objectContaining({ content: expect.stringContaining("weekly report") }),
           ],
+          max_tokens: 1_024,
+          reasoning_effort: "low",
         }),
       }),
     );
@@ -304,6 +319,16 @@ describe("WorkflowRunner", () => {
 
     expect(result).toMatchObject({
       outputs: { loop: expect.any(String), done: expect.any(String) },
+    });
+    const loopOutput = JSON.parse((result as { outputs: { loop: string } }).outputs.loop) as Record<
+      string,
+      unknown
+    >;
+    expect(loopOutput).toMatchObject({
+      nextInstanceId: "loop",
+      inputs: {
+        jira: { issues: expect.arrayContaining([expect.objectContaining({ key: "DEMO-102" })]) },
+      },
     });
     expect(stepDo.mock.calls.map(([name]) => name)).toEqual([
       "run 0 input jira",

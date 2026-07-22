@@ -34,6 +34,10 @@ export type WorkflowRequest = { readonly browserSessionId: string; readonly sour
 
 type NodeResults = Record<string, JsonValue>;
 type EmitLog = (log: WorkflowActionLog) => void;
+type DeciderResult = {
+  readonly nextInstanceId: string;
+  readonly inputs: Record<string, JsonValue>;
+};
 
 const REMOTE_STEP = {
   retries: { limit: 3, delay: "2 seconds", backoff: "exponential" },
@@ -76,13 +80,6 @@ function isJsonRecord(value: JsonValue | undefined): value is { [key: string]: J
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function aiGatewayResult(body: JsonValue): JsonValue {
-  if (!isJsonRecord(body) || !Array.isArray(body.choices)) return body;
-  const first = body.choices[0];
-  if (!isJsonRecord(first) || !isJsonRecord(first.message)) return body;
-  return typeof first.message.content === "string" ? first.message.content : body;
-}
-
 function aiMessageContent(value: unknown): string {
   if (typeof value === "string") return value;
   return JSON.stringify(value, null, 2) ?? String(value);
@@ -106,6 +103,19 @@ function aiResponseContent(response: unknown): unknown {
     }
   }
   return response;
+}
+
+function connectorResult(body: unknown): JsonValue {
+  if (typeof body !== "string") return body as JsonValue;
+
+  const marker = "assistantfinal";
+  const markerIndex = body.lastIndexOf(marker);
+  const finalContent = markerIndex === -1 ? body : body.slice(markerIndex + marker.length).trim();
+  try {
+    return JSON.parse(finalContent) as JsonValue;
+  } catch {
+    return finalContent;
+  }
 }
 
 function parseDecisionBody(body: unknown): unknown {
@@ -316,19 +326,28 @@ async function runConnector(
       provider: "compat",
       endpoint: "chat/completions",
       headers: {},
-      query: { model: AI_GATEWAY_AUTO_MODEL, messages: [{ role: "user", content: prompt }] },
+      query: {
+        model: AI_GATEWAY_AUTO_MODEL,
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 1_024,
+        reasoning_effort: "low",
+      },
     });
     const body = await responseJson(response, "AI Gateway dynamic route");
-    const result = aiGatewayResult(body);
-    emitLog({ type: "ai-chat", role: "assistant", content: aiMessageContent(result) });
+    const content = aiResponseContent(body);
+    emitLog({ type: "ai-chat", role: "assistant", content: aiMessageContent(content) });
+    const result = connectorResult(content);
     emitLog({ type: "message", message: "Connector completed" });
     return result;
   }
-  const response = (await env.AI.run(node.data.model, { prompt })) as Record<string, unknown>;
-  const result = (
-    typeof response.response === "string" ? response.response : response
-  ) as JsonValue;
-  emitLog({ type: "ai-chat", role: "assistant", content: aiMessageContent(result) });
+  const response = (await env.AI.run(node.data.model, {
+    prompt,
+    max_tokens: 1_024,
+    reasoning_effort: "low",
+  })) as unknown;
+  const content = aiResponseContent(response);
+  emitLog({ type: "ai-chat", role: "assistant", content: aiMessageContent(content) });
+  const result = connectorResult(content);
   emitLog({ type: "message", message: "Connector completed" });
   return result;
 }
@@ -351,17 +370,18 @@ async function runDecider(
   results: NodeResults,
   env: Env,
   emitLog: EmitLog,
-): Promise<string> {
+): Promise<DeciderResult> {
   const choices = document.edges
     .filter(({ source }) => source === node.id)
     .map(({ target }) => document.nodes.find(({ id }) => id === target)!)
     .map(({ id, type, data }) => ({ instanceId: id, type, label: data.label }));
   if (choices.length === 0) throw new Error(`Decider has no possible outputs: ${node.id}`);
 
+  const inputs = availableIncomingResults(node.id, document, results);
   const prompt = `${node.data.prompt}
 
 Inputs:
-${JSON.stringify(availableIncomingResults(node.id, document, results), null, 2)}
+${JSON.stringify(inputs, null, 2)}
 
 Possible outputs:
 ${JSON.stringify(choices, null, 2)}
@@ -409,7 +429,7 @@ Your entire response must be a single valid JSON object using exactly this shape
   }
   emitLog({ type: "decision", nextInstanceId });
   emitLog({ type: "message", message: `Selected ${nextInstanceId}` });
-  return nextInstanceId;
+  return { nextInstanceId, inputs };
 }
 
 function incomingValue(
@@ -653,9 +673,7 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
                 result = await runConnector(node, document, results, this.env, emitLog);
                 break;
               case "decider":
-                result = {
-                  nextInstanceId: await runDecider(node, document, results, this.env, emitLog),
-                };
+                result = await runDecider(node, document, results, this.env, emitLog);
                 break;
               case "output":
                 result = await runOutput(node, document, results, this.env);
