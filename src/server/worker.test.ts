@@ -1,11 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_WORKFLOW_SOURCE } from "../shared/workflow-document.ts";
 
+// oxlint-disable-next-line typescript/no-extraneous-class -- the production class extends this mock
 vi.mock("cloudflare:workers", () => ({ WorkflowEntrypoint: class {} }));
 
 import worker, { type Env } from "./worker.ts";
 
-function createEnv(source: string | null = INITIAL_WORKFLOW_SOURCE) {
+function createEnv(source: string | null = INITIAL_WORKFLOW_SOURCE, extra: Partial<Env> = {}) {
   const fetch = vi.fn(() => Promise.resolve(Response.json({ source })));
   const get = vi.fn(() => ({ fetch }));
   const idFromName = vi.fn((name: string) => name as unknown as DurableObjectId);
@@ -23,9 +24,16 @@ function createEnv(source: string | null = INITIAL_WORKFLOW_SOURCE) {
     WORKFLOW: { create, get: workflowGet },
     AI: { run },
     AI_GATEWAY_ID: "test-gateway",
+    ...extra,
   } as unknown as Env;
   return { env, fetch, get, idFromName, create, workflowGet, run, put };
 }
+
+const VALID_BROWSER_ID = "b67e5500-10b1-4af9-8420-1c5d2b42ab09";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("worker", () => {
   it("reports its health", async () => {
@@ -88,9 +96,9 @@ describe("worker", () => {
 
     const cookie = response.headers.get("Set-Cookie");
     expect(cookie).toMatch(
-      /^__Host-team_browser=[0-9a-f-]{36}; Path=\/; HttpOnly; Secure; SameSite=Lax$/,
+      /^__Host-team_browser=[0-9a-f-]{36}; Path=\/; HttpOnly; Secure; SameSite=Lax$/u,
     );
-    expect(idFromName).toHaveBeenCalledWith(expect.stringMatching(/^v1:[0-9a-f-]{36}$/));
+    expect(idFromName).toHaveBeenCalledWith(expect.stringMatching(/^v1:[0-9a-f-]{36}$/u));
     expect(get).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledOnce();
   });
@@ -371,5 +379,127 @@ describe("worker", () => {
     await expect(response.json()).resolves.toEqual({
       error: "The model proposed an invalid workflow and could not repair it after 3 attempts",
     });
+  });
+});
+
+describe("public config", () => {
+  it("exposes the configured Turnstile site key", async () => {
+    const { env } = createEnv(INITIAL_WORKFLOW_SOURCE, { TURNSTILE_SITE_KEY: "0xSITEKEY" });
+    const response = await worker.fetch(new Request("https://example.com/api/config"), env);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ turnstileSiteKey: "0xSITEKEY" });
+  });
+
+  it("reports a null site key when Turnstile is not configured", async () => {
+    const { env } = createEnv();
+    const response = await worker.fetch(new Request("https://example.com/api/config"), env);
+
+    await expect(response.json()).resolves.toEqual({ turnstileSiteKey: null });
+  });
+});
+
+describe("Turnstile protection", () => {
+  function runRequest(env: Env, headers: Record<string, string>) {
+    return worker.fetch(
+      new Request("https://example.com/api/workflows", {
+        method: "POST",
+        headers: { Cookie: `__Host-team_browser=${VALID_BROWSER_ID}`, ...headers },
+        body: JSON.stringify({ reportDate: "2026-07-22" }),
+      }),
+      env,
+    );
+  }
+
+  it("rejects a run with a missing token when a secret is configured", async () => {
+    const { env, create } = createEnv(INITIAL_WORKFLOW_SOURCE, { TURNSTILE_SECRET_KEY: "secret" });
+    const response = await runRequest(env, {});
+
+    expect(response.status).toBe(403);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a run when Turnstile reports the token is invalid", async () => {
+    const siteverify = vi.fn(() => Promise.resolve(Response.json({ success: false })));
+    vi.stubGlobal("fetch", siteverify);
+    const { env, create } = createEnv(INITIAL_WORKFLOW_SOURCE, { TURNSTILE_SECRET_KEY: "secret" });
+
+    const response = await runRequest(env, { "cf-turnstile-response": "bad-token" });
+
+    expect(response.status).toBe(403);
+    expect(create).not.toHaveBeenCalled();
+    expect(siteverify).toHaveBeenCalledWith(
+      "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("starts a run when Turnstile accepts the token", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json({ success: true }))),
+    );
+    const { env, create } = createEnv(INITIAL_WORKFLOW_SOURCE, { TURNSTILE_SECRET_KEY: "secret" });
+
+    const response = await runRequest(env, { "cf-turnstile-response": "good-token" });
+
+    expect(response.status).toBe(202);
+    expect(create).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Zero Trust admin area", () => {
+  it("allows admin access with a development identity when Access is unconfigured", async () => {
+    const { env } = createEnv();
+    const response = await worker.fetch(new Request("https://example.com/api/admin/whoami"), env);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      email: "dev@localhost",
+      subject: "local-development",
+      accessEnforced: false,
+    });
+  });
+
+  it("requires Access credentials once configured", async () => {
+    const { env } = createEnv(INITIAL_WORKFLOW_SOURCE, {
+      ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
+      ACCESS_AUD: "aud-tag",
+    });
+    const response = await worker.fetch(new Request("https://example.com/api/admin/whoami"), env);
+
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects invalid Access credentials", async () => {
+    const { env } = createEnv(INITIAL_WORKFLOW_SOURCE, {
+      ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
+      ACCESS_AUD: "aud-tag",
+    });
+    const response = await worker.fetch(
+      new Request("https://example.com/api/admin/whoami", {
+        headers: { "Cf-Access-Jwt-Assertion": "a.b.c" },
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+  it("gates the /admin document behind Access when configured", async () => {
+    const { env } = createEnv(INITIAL_WORKFLOW_SOURCE, {
+      ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
+      ACCESS_AUD: "aud-tag",
+    });
+    const response = await worker.fetch(new Request("https://example.com/admin"), env);
+
+    expect(response.status).toBe(401);
+  });
+
+  it("serves the /admin document publicly when Access is unconfigured", async () => {
+    const { env } = createEnv();
+    const response = await worker.fetch(new Request("https://example.com/admin"), env);
+
+    await expect(response.text()).resolves.toBe("client");
   });
 });

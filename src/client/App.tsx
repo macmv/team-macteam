@@ -1,3 +1,4 @@
+/* oxlint-disable import/max-dependencies -- this component composes the application's primary views */
 import {
   addEdge,
   applyEdgeChanges,
@@ -29,6 +30,8 @@ import {
 import { loadBrowserWorkflow, saveBrowserWorkflow } from "./browser-workflow.ts";
 import faviconUrl from "./favicon.svg";
 import { renderSitePreview } from "./site-preview.ts";
+import { TurnstileWidget } from "./TurnstileWidget.tsx";
+import { fetchTurnstileSiteKey } from "./turnstile.ts";
 import { WorkflowChat } from "./WorkflowChat.tsx";
 import { StepNode, toFlowNode, type FlowNode } from "./StepNode.tsx";
 import { AI_GATEWAY_AUTO_MODEL } from "../shared/workflow-schema.ts";
@@ -125,6 +128,9 @@ type WorkflowEditorProps = {
   readonly triggerState: "idle" | "starting" | "started" | "error";
   readonly showAssistant: boolean;
   readonly onShowAssistantChange: (showAssistant: boolean) => void;
+  readonly turnstileSiteKey: string | undefined;
+  readonly onTurnstileToken: (token: string | undefined) => void;
+  readonly turnstileResetNonce: number;
 };
 
 function WorkflowEditor({
@@ -140,6 +146,9 @@ function WorkflowEditor({
   triggerState,
   showAssistant,
   onShowAssistantChange,
+  turnstileSiteKey,
+  onTurnstileToken,
+  turnstileResetNonce,
 }: WorkflowEditorProps) {
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
@@ -375,7 +384,7 @@ function WorkflowEditor({
       )
         return;
       event.preventDefault();
-      if (selectedEdgeId !== undefined) deleteSelectedEdge();
+      if (selectedEdgeId) deleteSelectedEdge();
       else deleteSelectedNode();
     };
     globalThis.document.addEventListener("keydown", deleteOnKeyDown);
@@ -535,6 +544,13 @@ function WorkflowEditor({
 
   return (
     <div className="builder">
+      {/* Invisible Turnstile challenge for the whole editor session; it runs
+          once here instead of remounting each time a trigger step is edited. */}
+      <TurnstileWidget
+        siteKey={turnstileSiteKey}
+        onToken={onTurnstileToken}
+        resetNonce={turnstileResetNonce}
+      />
       <aside className="palette panel">
         <div className="panel__heading">
           <h2>Steps</h2>
@@ -721,7 +737,7 @@ function WorkflowEditor({
       <aside className="source panel">
         <div className="right-tabs" role="tablist" aria-label="Right panel">
           <button
-            className={!showAssistant ? "is-active" : ""}
+            className={showAssistant === false ? "is-active" : ""}
             type="button"
             role="tab"
             aria-selected={!showAssistant}
@@ -1570,6 +1586,101 @@ export function workflowHistoryReducer(
   }
 }
 
+type AdminState = "loading" | "authorized" | "unauthorized" | "error";
+type AdminIdentity = { readonly email: string; readonly accessEnforced: boolean };
+
+/** Admin-only area gated by Cloudflare Access (Zero Trust). */
+function AdminPage() {
+  const [state, setState] = useState<AdminState>("loading");
+  const [identity, setIdentity] = useState<AdminIdentity>();
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch("/api/admin/whoami");
+        if (!active) return;
+        if (response.status === 401 || response.status === 403) {
+          setState("unauthorized");
+          return;
+        }
+        if (!response.ok) {
+          setState("error");
+          return;
+        }
+        setIdentity((await response.json()) as AdminIdentity);
+        setState("authorized");
+      } catch {
+        if (active) setState("error");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <main className="instances-page admin-page">
+      <section className="instances-list">
+        <div className="instances-heading">
+          <div>
+            <span>Zero Trust</span>
+            <h1>Admin</h1>
+          </div>
+          <strong>
+            {state === "authorized"
+              ? identity?.accessEnforced
+                ? "Access enforced"
+                : "Access not configured"
+              : "Restricted"}
+          </strong>
+        </div>
+        {state === "loading" ? (
+          <p className="instances-empty">Checking Cloudflare Access…</p>
+        ) : state === "unauthorized" ? (
+          <p className="instances-empty">
+            This area is protected by Cloudflare Access. Sign in through your organization to
+            continue.
+          </p>
+        ) : state === "error" ? (
+          <p className="instances-empty">The admin service is unavailable.</p>
+        ) : (
+          <div className="instance-rows">
+            <div className="admin-card">
+              <span>Signed in as</span>
+              <strong>{identity?.email === "" ? "Unknown identity" : identity?.email}</strong>
+            </div>
+            {identity?.accessEnforced === false && (
+              <p className="instances-empty">
+                Access is not yet configured for this deployment, so this area is open. Set
+                ACCESS_TEAM_DOMAIN and ACCESS_AUD and add an Access application to lock it down.
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+      <aside className="instance-detail">
+        <div className="instance-detail__content">
+          <span>Protected area</span>
+          <h2>Operations</h2>
+          <dl>
+            <dt>Public site</dt>
+            <dd>Unaffected — the builder stays open to everyone.</dd>
+            <dt>This page</dt>
+            <dd>Gated by Cloudflare Access at /admin.</dd>
+          </dl>
+        </div>
+      </aside>
+    </main>
+  );
+}
+
+type Page = "builder" | "instances" | "sites" | "admin";
+
+function pageFromPath(pathname: string): Page {
+  return pathname === "/admin" || pathname.startsWith("/admin/") ? "admin" : "builder";
+}
+
 /** Render the JSONC-backed workflow builder. */
 export function App() {
   const [history, dispatchHistory] = useReducer(workflowHistoryReducer, {
@@ -1583,7 +1694,9 @@ export function App() {
   const [showAssistant, setShowAssistant] = useState(false);
   const [persistenceState, setPersistenceState] = useState<PersistenceState>("loading");
   const [isHydrated, setIsHydrated] = useState(false);
-  const [page, setPage] = useState<"builder" | "instances" | "sites">("builder");
+  const [page, setPage] = useState<Page>(() =>
+    typeof window === "undefined" ? "builder" : pageFromPath(window.location.pathname),
+  );
   const [triggerState, setTriggerState] = useState<"idle" | "starting" | "started" | "error">(
     "idle",
   );
@@ -1594,6 +1707,29 @@ export function App() {
     hasLocalChanges.current = true;
     dispatchHistory({ type: "commit", source: nextSource, group, at: Date.now() });
   }, []);
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string>();
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
+  const turnstileTokenRef = useRef<string | null>(null);
+
+  const handleTurnstileToken = useCallback((token?: string) => {
+    turnstileTokenRef.current = token ?? null;
+  }, []);
+
+  const navigate = useCallback((next: Page) => {
+    const path = next === "admin" ? "/admin" : "/";
+    if (window.location.pathname !== path) window.history.pushState({}, "", path);
+    setPage(next);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setPage(pageFromPath(window.location.pathname));
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    void fetchTurnstileSiteKey().then((key) => setTurnstileSiteKey(key));
+  }, []);
 
   const triggerWorkflow = useCallback(
     async (payloadSource: string) => {
@@ -1601,9 +1737,12 @@ export function App() {
       try {
         const payload: unknown = JSON.parse(payloadSource);
         await Effect.runPromise(saveBrowserWorkflow(source));
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        const token = turnstileTokenRef.current;
+        if (token) headers["cf-turnstile-response"] = token;
         const response = await fetch("/api/workflows", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify(payload),
         });
         if (!response.ok) throw new Error("Workflow did not start");
@@ -1611,6 +1750,9 @@ export function App() {
         window.setTimeout(() => setTriggerState("idle"), 2_000);
       } catch {
         setTriggerState("error");
+      } finally {
+        // Turnstile tokens are single-use; request a fresh challenge after a run.
+        setTurnstileResetNonce((nonce) => nonce + 1);
       }
     },
     [source],
@@ -1654,7 +1796,7 @@ export function App() {
               className={`has-tooltip${page === "builder" ? " is-active" : ""}`}
               aria-describedby="topbar-hint-builder"
               type="button"
-              onClick={() => setPage("builder")}
+              onClick={() => navigate("builder")}
             >
               Builder
               <span className="ui-tooltip" id="topbar-hint-builder" role="tooltip">
@@ -1665,7 +1807,7 @@ export function App() {
               className={`has-tooltip${page === "instances" ? " is-active" : ""}`}
               aria-describedby="topbar-hint-instances"
               type="button"
-              onClick={() => setPage("instances")}
+              onClick={() => navigate("instances")}
             >
               Instances
               <span className="ui-tooltip" id="topbar-hint-instances" role="tooltip">
@@ -1676,12 +1818,19 @@ export function App() {
               className={`has-tooltip${page === "sites" ? " is-active" : ""}`}
               aria-describedby="topbar-hint-sites"
               type="button"
-              onClick={() => setPage("sites")}
+              onClick={() => navigate("sites")}
             >
               Sites
               <span className="ui-tooltip" id="topbar-hint-sites" role="tooltip">
                 Preview sites generated by workflows
               </span>
+            </button>
+            <button
+              className={page === "admin" ? "is-active" : ""}
+              type="button"
+              onClick={() => navigate("admin")}
+            >
+              Admin
             </button>
           </nav>
         </div>
@@ -1728,6 +1877,8 @@ export function App() {
         <InstancesPage />
       ) : page === "sites" ? (
         <SitesPage source={source} />
+      ) : page === "admin" ? (
+        <AdminPage />
       ) : (
         <ReactFlowProvider>
           <WorkflowEditor
@@ -1743,6 +1894,9 @@ export function App() {
             triggerState={triggerState}
             showAssistant={showAssistant}
             onShowAssistantChange={setShowAssistant}
+            turnstileSiteKey={turnstileSiteKey}
+            onTurnstileToken={handleTurnstileToken}
+            turnstileResetNonce={turnstileResetNonce}
           />
         </ReactFlowProvider>
       )}

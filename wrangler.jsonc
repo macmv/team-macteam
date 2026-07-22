@@ -14,7 +14,23 @@
     "not_found_handling": "single-page-application",
   },
   "observability": { "enabled": true },
-  "vars": { "EMAIL_FROM": "team-macteam@byron.land", "AI_GATEWAY_ID": "team-macteam" },
+  // TURNSTILE_SITE_KEY is public; the default is Cloudflare's invisible
+  // "always passes" test key so the public site keeps working (with no visible
+  // widget) before a real widget is provisioned.
+  // Replace it with your real site key and set the matching secret to enforce:
+  //   wrangler secret put TURNSTILE_SECRET_KEY
+  // Without TURNSTILE_SECRET_KEY the worker skips verification (fail-open).
+  //
+  // To gate the /admin area with Zero Trust (Access), create a self-hosted Access
+  // application for `/admin*` and `/api/admin/*`, then add these non-secret vars
+  // (they are unset here so the admin area stays reachable in local dev):
+  //   "ACCESS_TEAM_DOMAIN": "your-team.cloudflareaccess.com",
+  //   "ACCESS_AUD": "<access-application-audience-tag>"
+  "vars": {
+    "EMAIL_FROM": "team-macteam@byron.land",
+    "AI_GATEWAY_ID": "team-macteam",
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000BB",
+  },
   "ai": { "binding": "AI" },
   "r2_buckets": [{ "binding": "WORKFLOW_REGISTRY", "bucket_name": "team-macteam-registry" }],
   "send_email": [{ "name": "SEND_EMAIL", "allowed_sender_addresses": ["team-macteam@byron.land"] }],

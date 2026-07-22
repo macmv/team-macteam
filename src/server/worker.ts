@@ -5,6 +5,7 @@ import {
   layoutWorkflowAsTree,
   parseWorkflowDocument,
 } from "../shared/workflow-document.ts";
+import { accessConfig, verifyAccessJwt, type AccessIdentity } from "./access.ts";
 
 const BROWSER_COOKIE = "__Host-team_browser";
 const WORKFLOW_SOURCE_KEY = "workflowSource";
@@ -51,7 +52,18 @@ export type Env = {
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
   readonly AI_GATEWAY_ID?: string;
+  // Turnstile keeps the public site usable while protecting expensive actions.
+  // The site key is public; the secret is set with `wrangler secret put`.
+  readonly TURNSTILE_SITE_KEY?: string;
+  readonly TURNSTILE_SECRET_KEY?: string;
+  // Zero Trust (Access) gates the admin-only area. Both are safe to store as
+  // plain vars: the team domain and audience tag are not secrets.
+  readonly ACCESS_TEAM_DOMAIN?: string;
+  readonly ACCESS_AUD?: string;
 };
+
+const TURNSTILE_HEADER = "cf-turnstile-response";
+const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 type AssistantMessage = { role: "user" | "assistant"; content: string };
 type AssistantMode = "workflow" | "text";
@@ -198,7 +210,7 @@ function extractAssistantJson(
 async function handleAssistant(request: Request, env: Env): Promise<Response> {
   if (request.method !== "POST")
     return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
-  const body = (await request.json().catch(() => undefined)) as
+  const body = (await request.json().catch(() => {})) as
     | { messages?: unknown; source?: unknown; mode?: unknown }
     | undefined;
   if (body === undefined || typeof body.source !== "string" || !Array.isArray(body.messages))
@@ -297,6 +309,7 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
   }
 }
 
+/* oxlint-disable eslint/max-classes-per-file -- Durable Object and typed request errors share this worker module */
 class BrowserSessionRequestError extends Schema.TaggedErrorClass<BrowserSessionRequestError>()(
   "BrowserSessionRequestError",
   { message: Schema.String },
@@ -312,7 +325,7 @@ function readCookie(request: Request, name: string): string | undefined {
     const separator = item.indexOf("=");
     if (separator === -1 || item.slice(0, separator).trim() !== name) continue;
     const value = item.slice(separator + 1).trim();
-    if (/^[0-9a-f-]{36}$/i.test(value)) return value;
+    if (/^[0-9a-f-]{36}$/iu.test(value)) return value;
   }
   return undefined;
 }
@@ -321,7 +334,86 @@ function browserCookie(browserId: string): string {
   return `${BROWSER_COOKIE}=${browserId}; Path=/; HttpOnly; Secure; SameSite=Lax`;
 }
 
+/** Public runtime configuration safe to expose to the browser. */
+function handlePublicConfig(env: Env): Response {
+  return Response.json({ turnstileSiteKey: env.TURNSTILE_SITE_KEY ?? null });
+}
+
+/**
+ * Verify a Turnstile token when a secret is configured. When no secret is set
+ * (local development, tests) verification is skipped so the public site keeps
+ * working; once a secret exists a valid token becomes mandatory.
+ */
+async function verifyTurnstile(request: Request, env: Env): Promise<boolean> {
+  const secret = env.TURNSTILE_SECRET_KEY;
+  if (secret === undefined || secret === "") return true;
+  const token = request.headers.get(TURNSTILE_HEADER);
+  if (token === null || token === "") return false;
+  const form = new FormData();
+  form.append("secret", secret);
+  form.append("response", token);
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (ip !== null) form.append("remoteip", ip);
+  try {
+    const response = await fetch(TURNSTILE_VERIFY_URL, { method: "POST", body: form });
+    if (!response.ok) return false;
+    const outcome = (await response.json()) as { success?: boolean };
+    return outcome.success === true;
+  } catch {
+    return false;
+  }
+}
+
+function readNamedCookie(request: Request, name: string): string | undefined {
+  for (const item of (request.headers.get("Cookie") ?? "").split(";")) {
+    const separator = item.indexOf("=");
+    if (separator === -1 || item.slice(0, separator).trim() !== name) continue;
+    const value = item.slice(separator + 1).trim();
+    if (value !== "") return value;
+  }
+  return undefined;
+}
+
+/**
+ * Enforce Cloudflare Access on a request. Returns the authenticated identity, or
+ * a `Response` to send back when the caller is not authorized. When Access is
+ * not configured the request is allowed through with a development identity so
+ * the admin area remains reachable locally without locking anyone out.
+ */
+async function requireAccess(request: Request, env: Env): Promise<AccessIdentity | Response> {
+  const config = accessConfig(env);
+  if (config === undefined) return { email: "dev@localhost", subject: "local-development" };
+  const token =
+    request.headers.get("Cf-Access-Jwt-Assertion") ?? readNamedCookie(request, "CF_Authorization");
+  if (token === undefined || token === "") {
+    return Response.json({ error: "Cloudflare Access authentication required" }, { status: 401 });
+  }
+  const identity = await verifyAccessJwt(token, config);
+  if (identity === undefined) {
+    return Response.json({ error: "Invalid Cloudflare Access credentials" }, { status: 403 });
+  }
+  return identity;
+}
+
+/** Handle admin-only API routes behind Cloudflare Access. */
+async function handleAdmin(request: Request, env: Env, url: URL): Promise<Response> {
+  const auth = await requireAccess(request, env);
+  if (auth instanceof Response) return auth;
+  if (url.pathname === "/api/admin/whoami") {
+    return Response.json({
+      email: auth.email,
+      subject: auth.subject,
+      accessEnforced: accessConfig(env) !== undefined,
+    });
+  }
+  return Response.json({ error: "Not found" }, { status: 404 });
+}
+
 async function startWorkflow(request: Request, env: Env): Promise<Response> {
+  if (!(await verifyTurnstile(request, env))) {
+    return Response.json({ error: "Turnstile verification failed" }, { status: 403 });
+  }
+
   let payload: JsonValue = null;
   const requestBody = await request.text();
   if (requestBody !== "") {
@@ -553,6 +645,13 @@ export class BrowserSession {
   });
 }
 
+/** Serve the SPA, gating the admin document behind Access when configured. */
+async function serveAdminDocument(request: Request, env: Env): Promise<Response> {
+  const auth = await requireAccess(request, env);
+  if (auth instanceof Response) return auth;
+  return env.ASSETS.fetch(request);
+}
+
 /** Handle API requests and delegate all other routes to the Vite-built SPA. */
 export default {
   fetch(request: Request, env: Env): Response | Promise<Response> {
@@ -560,6 +659,18 @@ export default {
 
     if (url.pathname === "/api/health") {
       return Response.json({ status: "ok" });
+    }
+
+    if (url.pathname === "/api/config") {
+      return handlePublicConfig(env);
+    }
+
+    if (url.pathname === "/api/admin" || url.pathname.startsWith("/api/admin/")) {
+      return handleAdmin(request, env, url);
+    }
+
+    if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
+      return serveAdminDocument(request, env);
     }
 
     if (url.pathname === "/api/browser-session") {

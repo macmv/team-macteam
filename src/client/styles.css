@@ -1954,3 +1954,33 @@ button {
     flex-basis: auto;
   }
 }
+
+.turnstile-widget {
+  margin: 4px 0 10px;
+  min-height: 65px;
+}
+
+.turnstile-widget:empty {
+  margin: 0;
+  min-height: 0;
+}
+
+.admin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid #111111;
+  padding: 18px;
+}
+
+.admin-card > span {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.admin-card > strong {
+  font-size: 15px;
+  word-break: break-all;
+}
