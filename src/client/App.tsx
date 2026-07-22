@@ -256,6 +256,13 @@ function WorkflowEditor({
   const { fitView, screenToFlowPosition } = useReactFlow<FlowNode, WorkflowEdge>();
   const document = Result.isSuccess(parsed) ? parsed.success : undefined;
   const selectedNode = document?.nodes.find(({ id }) => id === selectedNodeId);
+  const [flowNodes, setFlowNodes] = useState<Array<FlowNode>>(
+    () => document?.nodes.map((node) => toFlowNode(node)) ?? [],
+  );
+
+  useEffect(() => {
+    setFlowNodes(document?.nodes.map((node) => toFlowNode(node)) ?? []);
+  }, [document]);
 
   const updateDocument = useCallback(
     (nextDocument: WorkflowDocument) => onSourceChange(serializeWorkflowDocument(nextDocument)),
@@ -265,8 +272,10 @@ function WorkflowEditor({
   const onNodesChange = useCallback(
     (changes: Array<NodeChange<FlowNode>>) => {
       if (document === undefined) return;
+      setFlowNodes((nodes) => applyNodeChanges(changes, nodes));
       const persistedChanges = changes.filter(
-        ({ type }) => type === "position" || type === "remove",
+        (change) =>
+          change.type === "remove" || (change.type === "position" && change.dragging !== true),
       );
       if (persistedChanges.length === 0) return;
       const nodes = applyNodeChanges(persistedChanges, document.nodes.map(toFlowNode)).map(
@@ -384,10 +393,7 @@ function WorkflowEditor({
           </div>
         ) : (
           <ReactFlow<FlowNode, WorkflowEdge>
-            nodes={document.nodes.map((node) => ({
-              ...toFlowNode(node),
-              selected: node.id === selectedNodeId,
-            }))}
+            nodes={flowNodes.map((node) => ({ ...node, selected: node.id === selectedNodeId }))}
             edges={[...document.edges]}
             nodeTypes={NODE_TYPES}
             onNodesChange={onNodesChange}
