@@ -288,7 +288,7 @@ export function makeWorkflowNode(
         position,
         data: {
           label: "AI transform",
-          model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          model: "@cf/zai-org/glm-4.7-flash",
           prompt: "Summarize the supplied issues as a concise weekly update.",
           bindings: [],
         },
@@ -300,7 +300,7 @@ export function makeWorkflowNode(
         position,
         data: {
           label: "AI Decider",
-          model: "@cf/meta/llama-4-scout-17b-16e-instruct",
+          model: "@cf/zai-org/glm-4.7-flash",
           prompt: "Choose the best next step from the available outputs.",
         },
       };
@@ -344,7 +344,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
       "position": { "x": 360, "y": 180 },
       "data": {
         "label": "Decide what to do next",
-        "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+        "model": "@cf/zai-org/glm-4.7-flash",
         "prompt": "Decide whether to send an email or investigate the issue using logs."
       }
     },

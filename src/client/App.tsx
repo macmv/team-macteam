@@ -81,6 +81,7 @@ const DEFAULT_EDGE_OPTIONS = {
 } as const;
 
 const AI_MODELS = [
+  "@cf/zai-org/glm-4.7-flash",
   "@cf/meta/llama-4-scout-17b-16e-instruct",
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   "@cf/meta/llama-3.1-8b-instruct-fast",
