@@ -29,6 +29,7 @@
   "vars": {
     "EMAIL_FROM": "team-macteam@byron.land",
     "AI_GATEWAY_ID": "team-macteam",
+    "CLOUDFLARE_ACCOUNT_ID": "133653459861a33e0670addc8649ebd9",
     "TURNSTILE_SITE_KEY": "1x00000000000000000000BB",
   },
   "ai": { "binding": "AI" },
