@@ -340,8 +340,8 @@ button {
 
 .action-timeline {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
-  overflow-x: auto;
   margin: 0;
   padding: 0 0 10px;
   list-style: none;
