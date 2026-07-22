@@ -69,6 +69,189 @@ export function formatWorkflowForEditor(document: WorkflowDocument): string {
   return serializeWorkflowDocument(document);
 }
 
+/** Apply an edit to a node's free-text label or description field. */
+export function updateWorkflowNodeText(
+  node: WorkflowNode,
+  field: "label" | "description",
+  value: string,
+): WorkflowNode {
+  switch (node.type) {
+    case "trigger":
+      return { ...node, data: { ...node.data, [field]: value } };
+    case "input":
+      return { ...node, data: { ...node.data, [field]: value } };
+    case "connector":
+      return { ...node, data: { ...node.data, label: value } };
+    case "decider":
+      return { ...node, data: { ...node.data, label: value } };
+    case "output":
+      return { ...node, data: { ...node.data, [field]: value } };
+  }
+}
+
+/** Apply an edit to one of a node's typed configuration fields. */
+export function updateWorkflowNodeDetail(
+  node: WorkflowNode,
+  field: string,
+  value: string | boolean,
+): WorkflowNode {
+  switch (node.type) {
+    case "trigger":
+      if (field === "triggerType") {
+        const trigger =
+          value === "scheduled"
+            ? { type: "scheduled" as const, cron: "0 9 * * 1", payload: "{}" }
+            : value === "reactive"
+              ? { type: "reactive" as const, event: "issue.updated", payload: "{}" }
+              : { type: "manual" as const, payload: "{}" };
+        return { ...node, data: { ...node.data, trigger } };
+      }
+      if (field === "payload")
+        return {
+          ...node,
+          data: { ...node.data, trigger: { ...node.data.trigger, payload: String(value) } },
+        };
+      if (field === "cron" && node.data.trigger.type === "scheduled")
+        return {
+          ...node,
+          data: { ...node.data, trigger: { ...node.data.trigger, cron: String(value) } },
+        };
+      if (field === "event" && node.data.trigger.type === "reactive")
+        return {
+          ...node,
+          data: { ...node.data, trigger: { ...node.data.trigger, event: String(value) } },
+        };
+      return node;
+    case "input":
+      if (field === "inputType") {
+        const input =
+          value === "jira"
+            ? {
+                type: "jira" as const,
+                url: new URL("https://jira.example.com"),
+                jql: "project = TEAM",
+              }
+            : {
+                type: "workers-observability" as const,
+                url: new URL("https://api.cloudflare.com/client/v4"),
+                accountId: "account-id",
+                query: "events | limit 100",
+              };
+        return { ...node, data: { ...node.data, input } };
+      }
+      if (node.data.input.type === "jira") {
+        if (field === "jql")
+          return {
+            ...node,
+            data: { ...node.data, input: { ...node.data.input, jql: String(value) } },
+          };
+      } else {
+        if (field === "accountId")
+          return {
+            ...node,
+            data: { ...node.data, input: { ...node.data.input, accountId: String(value) } },
+          };
+        if (field === "query")
+          return {
+            ...node,
+            data: { ...node.data, input: { ...node.data.input, query: String(value) } },
+          };
+      }
+      return node;
+    case "connector":
+      if (field === "model") return { ...node, data: { ...node.data, model: String(value) } };
+      if (field === "prompt") return { ...node, data: { ...node.data, prompt: String(value) } };
+      return node;
+    case "decider":
+      if (field === "model") return { ...node, data: { ...node.data, model: String(value) } };
+      if (field === "prompt") return { ...node, data: { ...node.data, prompt: String(value) } };
+      return node;
+    case "output":
+      if (field === "outputType") {
+        const output =
+          value === "csv"
+            ? { type: "csv" as const, delimiter: ",", includeHeaders: true }
+            : value === "emails"
+              ? {
+                  type: "emails" as const,
+                  recipients: ["team@example.com"],
+                  subject: "Workflow output",
+                }
+              : value === "site"
+                ? {
+                    type: "site" as const,
+                    projectName: "workflow-site",
+                    files: [
+                      {
+                        path: "index.html",
+                        content:
+                          '<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head><body><main id="app"></main><script type="module" src="/src/main.ts"></script></body></html>',
+                      },
+                      { path: "styles.css", content: "body { font-family: sans-serif; }" },
+                      {
+                        path: "src/main.ts",
+                        content: "document.querySelector('#app')!.textContent = 'Generated site';",
+                      },
+                    ],
+                    runtime: "sandbox" as const,
+                    database: "durable-object" as const,
+                    bindings: [],
+                  }
+                : { type: "text" as const, format: "markdown" as const };
+        return { ...node, data: { ...node.data, output } };
+      }
+      if (node.data.output.type === "csv") {
+        if (field === "delimiter")
+          return {
+            ...node,
+            data: { ...node.data, output: { ...node.data.output, delimiter: String(value) } },
+          };
+        if (field === "includeHeaders")
+          return {
+            ...node,
+            data: { ...node.data, output: { ...node.data.output, includeHeaders: Boolean(value) } },
+          };
+      } else if (node.data.output.type === "emails") {
+        if (field === "subject")
+          return {
+            ...node,
+            data: { ...node.data, output: { ...node.data.output, subject: String(value) } },
+          };
+        if (field === "recipients")
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              output: {
+                ...node.data.output,
+                recipients: String(value)
+                  .split(",")
+                  .map((recipient) => recipient.trim())
+                  .filter(Boolean),
+              },
+            },
+          };
+      } else if (node.data.output.type === "site") {
+        if (field === "projectName")
+          return {
+            ...node,
+            data: { ...node.data, output: { ...node.data.output, projectName: String(value) } },
+          };
+        if (field === "runtime" && (value === "sandbox" || value === "container"))
+          return {
+            ...node,
+            data: { ...node.data, output: { ...node.data.output, runtime: value } },
+          };
+        if (field === "database" && (value === "durable-object" || value === "d1"))
+          return {
+            ...node,
+            data: { ...node.data, output: { ...node.data.output, database: value } },
+          };
+      }
+      return node;
+  }
+}
+
 /** Construct a new node with defaults appropriate for its node type. */
 export function makeWorkflowNode(
   type: WorkflowNode["type"],
