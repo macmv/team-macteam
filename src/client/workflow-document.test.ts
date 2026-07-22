@@ -2,6 +2,7 @@ import { Result } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   INITIAL_WORKFLOW_SOURCE,
+  layoutWorkflowAsTree,
   parseWorkflowDocument,
   serializeWorkflowDocument,
 } from "../shared/workflow-document.ts";
@@ -127,6 +128,21 @@ describe("workflow document", () => {
     const roundTrip = parseWorkflowDocument(serializeWorkflowDocument(parsed.success));
 
     expect(roundTrip).toEqual(parsed);
+  });
+
+  it("lays generated workflows out as a spaced top-down tree", () => {
+    const parsed = parseWorkflowDocument(INITIAL_WORKFLOW_SOURCE);
+    if (Result.isFailure(parsed)) throw parsed.failure;
+
+    const laidOut = layoutWorkflowAsTree(parsed.success);
+    const positions = Object.fromEntries(laidOut.nodes.map(({ id, position }) => [id, position]));
+
+    expect(positions["input-jira"]?.y).toBeLessThan(positions["connector-decide"]?.y ?? 0);
+    expect(positions["output-email"]?.y).toBe(positions["connector-kimi"]?.y);
+    expect(positions["output-email"]?.x).not.toBe(positions["connector-kimi"]?.x);
+    expect(new Set(laidOut.nodes.map(({ position }) => `${position.x},${position.y}`)).size).toBe(
+      laidOut.nodes.length,
+    );
   });
 
   it("starts with a Jira triage cycle", () => {

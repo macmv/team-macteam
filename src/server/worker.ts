@@ -1,6 +1,10 @@
 import { Effect, Result, Schema } from "effect";
 import { SaveWorkflowSourceRequest, WorkflowSourceResponse } from "../shared/workflow-schema.ts";
-import { formatWorkflowForEditor, parseWorkflowDocument } from "../shared/workflow-document.ts";
+import {
+  formatWorkflowForEditor,
+  layoutWorkflowAsTree,
+  parseWorkflowDocument,
+} from "../shared/workflow-document.ts";
 
 const BROWSER_COOKIE = "__Host-team_browser";
 const WORKFLOW_SOURCE_KEY = "workflowSource";
@@ -50,23 +54,54 @@ export type Env = {
 
 type AssistantMessage = { role: "user" | "assistant"; content: string };
 type AssistantMode = "workflow" | "text";
+const MAX_WORKFLOW_REPAIR_ATTEMPTS = 3;
 
-const WORKFLOW_SCHEMA_PROMPT = `The complete workflow JSON schema is:
-- root: { schemaVersion: 1, name: non-empty string, nodes: node[], edges: edge[] }
-- every node: { id: unique non-empty string, type, position: { x: number, y: number }, data }
-- trigger data: { label, description, trigger }, where trigger is { type: "manual", payload } OR { type: "scheduled", cron, payload } OR { type: "reactive", event, payload }
-- input data: { label, description, input }, where input is { type: "jira", url, jql } OR { type: "workers-observability", url, accountId, query }
-- connector data: { label, model, prompt, bindings: [{ name, sourceNodeId, selector }] }
-- decider data: { label, model, prompt }
-- output data: { label, description, output }, where output is { type: "text", format: "markdown" } OR { type: "csv", delimiter, includeHeaders } OR { type: "emails", recipients: string[], subject } OR { type: "site", projectName, files: [{ path, content }], runtime: "sandbox" | "container", database: "durable-object" | "d1", bindings: [{ name, sourceNodeId }] }
-- edge: { id: non-empty string, source: existing node id, target: existing node id }`;
+const WORKFLOW_SCHEMA_PROMPT = `COMPLETE WORKFLOW JSON SCHEMA AND OPTION CATALOG:
+The root object must be exactly:
+{
+  "schemaVersion": 1,
+  "name": "non-empty string",
+  "nodes": [node, ...],
+  "edges": [{ "id": "non-empty unique string", "source": "existing node id", "target": "existing node id" }, ...]
+}
+
+Every node has { "id": "non-empty unique string", "type": one of the types below, "position": { "x": number, "y": number }, "data": data for that type }.
+
+ALL SUPPORTED NODE TYPES AND CONFIGURATION OPTIONS:
+1. trigger data: { "label": "non-empty string", "description": "string", "trigger": triggerConfig }
+   triggerConfig is exactly one of:
+   - { "type": "manual", "payload": "string containing the payload template" }
+   - { "type": "scheduled", "cron": "non-empty cron string", "payload": "string containing the payload template" }
+   - { "type": "reactive", "event": "non-empty event name", "payload": "string containing the payload template" }
+2. input data: { "label": "non-empty string", "description": "string", "input": inputConfig }
+   inputConfig is exactly one of:
+   - { "type": "jira", "url": "valid absolute URL", "jql": "non-empty JQL string" }
+   - { "type": "workers-observability", "url": "valid absolute URL", "accountId": "non-empty string", "query": "non-empty query string" }
+3. connector data: { "label": "non-empty string", "model": "non-empty model name", "prompt": "non-empty string", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id", "selector": "string" }, ...] }
+4. decider data: { "label": "non-empty string", "model": "non-empty model name", "prompt": "non-empty string" }
+5. output data: { "label": "non-empty string", "description": "string", "output": outputConfig }
+   outputConfig is exactly one of:
+   - { "type": "text", "format": "markdown" }
+   - { "type": "csv", "delimiter": "non-empty string", "includeHeaders": boolean }
+   - { "type": "emails", "recipients": ["non-empty email address or recipient string", ...], "subject": "non-empty string" }
+   - { "type": "site", "projectName": "non-empty string", "files": [{ "path": "non-empty string", "content": "string" }, ...], "runtime": "sandbox" or "container", "database": "durable-object" or "d1", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id" }, ...] }
+
+Do not add properties or enum values absent from this catalog. Every edge endpoint and every connector/site binding sourceNodeId must reference a node in nodes.`;
 
 function assistantSystemPrompt(mode: AssistantMode, workflow: unknown): string {
   const context = `This product is a visual Cloudflare workflow builder. Its canvas is backed by a versioned JSON/JSONC document. It supports manual, scheduled, and reactive triggers; Jira and Workers Observability inputs; Workers AI connector and decider nodes; and text, CSV, email, and generated-site outputs.\n\nCURRENT WORKFLOW:\n${JSON.stringify(workflow, null, 2)}`;
   if (mode === "text") {
     return `You are the knowledgeable text assistant inside this workflow builder. Answer the user's questions clearly using the product context and current workflow below. Explain possible edits, but do not claim to apply changes and do not generate a replacement workflow unless explicitly asked to show an example. Respond ONLY with JSON shaped {"message":"your answer"}; never include source.\n\n${context}`;
   }
-  return `You are the workflow-generation assistant inside this visual workflow builder. Create or edit workflows from natural-language requests. If essential details are ambiguous and different choices would materially change the workflow, ask one concise clarifying question and respond ONLY with {"message":"your question","clarification":true}; do not include source. Otherwise, return the COMPLETE updated workflow, never a patch or fragment. Preserve schemaVersion 1, use unique node and edge IDs, ensure every edge endpoint and binding sourceNodeId exists, and lay nodes out left-to-right with readable spacing. Use valid absolute URLs and use @cf/meta/llama-3.3-70b-instruct-fp8-fast as the default AI model. Do not invent fields or node types. Respond ONLY with JSON shaped {"message":"brief summary","source":{the complete workflow as a nested JSON object}}. Never encode source as a string. The source field is required for every non-clarification response.\n\n${WORKFLOW_SCHEMA_PROMPT}\n\n${context}`;
+  return `You are the workflow-generation assistant inside this visual workflow builder. Create or edit workflows from natural-language requests. If essential details are ambiguous and different choices would materially change the workflow, ask one concise clarifying question and respond ONLY with {"message":"your question","clarification":true}; do not include source. Otherwise, return the COMPLETE updated workflow, never a patch or fragment. Preserve schemaVersion 1, use unique node and edge IDs, ensure every edge endpoint and binding sourceNodeId exists, and organize nodes as a top-down tree with branches spaced apart. Use valid absolute URLs and use @cf/meta/llama-3.3-70b-instruct-fp8-fast as the default AI model. Do not invent fields or node types. Respond ONLY with JSON shaped {"message":"brief summary","source":{the complete workflow as a nested JSON object}}. Never encode source as a string. The source field is required for every non-clarification response.\n\n${WORKFLOW_SCHEMA_PROMPT}\n\n${context}`;
+}
+
+function workflowRepairPrompt(
+  workflow: unknown,
+  proposedSource: string,
+  validationError: string,
+): string {
+  return `You are repairing an invalid workflow produced by another assistant. Return the COMPLETE corrected workflow and preserve the user's intended change. Fix every schema and graph validation problem, including the one reported below. Respond ONLY with JSON shaped {"message":"brief summary","source":{the complete repaired workflow as a nested JSON object}}. Never encode source as a string and never ask a clarifying question.\n\nVALIDATION ERROR:\n${validationError}\n\nCURRENT VALID WORKFLOW:\n${JSON.stringify(workflow, null, 2)}\n\nINVALID PROPOSED WORKFLOW:\n${proposedSource}\n\n${WORKFLOW_SCHEMA_PROMPT}`;
 }
 
 function parseModelJson(text: string): unknown {
@@ -163,15 +198,51 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
       return Response.json({ error: "The model did not return workflow JSON" }, { status: 502 });
     if (mode === "text") delete answer.source;
     if (answer.source !== undefined) {
-      const updated = parseWorkflowDocument(answer.source);
+      let proposedSource = answer.source;
+      let updated = parseWorkflowDocument(proposedSource);
+      for (
+        let attempt = 1;
+        Result.isFailure(updated) && attempt <= MAX_WORKFLOW_REPAIR_ATTEMPTS;
+        attempt += 1
+      ) {
+        const repairResult = await env.AI.run(
+          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          {
+            messages: [
+              {
+                role: "system",
+                content: workflowRepairPrompt(
+                  parsed.success,
+                  proposedSource,
+                  updated.failure.message,
+                ),
+              },
+              {
+                role: "user",
+                content: `Repair the proposed workflow now. This is repair attempt ${attempt} of ${MAX_WORKFLOW_REPAIR_ATTEMPTS}.`,
+              },
+            ],
+            response_format: { type: "json_object" },
+            max_tokens: 8192,
+            temperature: 0.1,
+          },
+          env.AI_GATEWAY_ID === undefined ? undefined : { gateway: { id: env.AI_GATEWAY_ID } },
+        );
+        const repairedAnswer = extractAssistantJson(repairResult);
+        if (repairedAnswer?.source === undefined) continue;
+        proposedSource = repairedAnswer.source;
+        updated = parseWorkflowDocument(proposedSource);
+      }
       if (Result.isFailure(updated))
         return Response.json(
-          { error: "The model proposed an invalid workflow; no changes were applied" },
+          {
+            error: `The model proposed an invalid workflow and could not repair it after ${MAX_WORKFLOW_REPAIR_ATTEMPTS} attempts`,
+          },
           { status: 422 },
         );
       // Keep model output out of the editor until it has passed both validation and
       // the human-readable formatting stage used by the default workflow.
-      answer.source = formatWorkflowForEditor(updated.success);
+      answer.source = formatWorkflowForEditor(layoutWorkflowAsTree(updated.success));
     }
     const { clarification: _, ...response } = answer;
     return Response.json(response);

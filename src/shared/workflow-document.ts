@@ -69,6 +69,65 @@ export function formatWorkflowForEditor(document: WorkflowDocument): string {
   return serializeWorkflowDocument(document);
 }
 
+/** Arrange a generated workflow as a readable top-down tree, including cyclic graphs. */
+export function layoutWorkflowAsTree(document: WorkflowDocument): WorkflowDocument {
+  const outgoing = new Map(document.nodes.map(({ id }) => [id, [] as Array<string>]));
+  const incomingCount = new Map(document.nodes.map(({ id }) => [id, 0]));
+  for (const { source, target } of document.edges) {
+    outgoing.get(source)?.push(target);
+    incomingCount.set(target, (incomingCount.get(target) ?? 0) + 1);
+  }
+
+  const depth = new Map<string, number>();
+  const placeComponent = (rootId: string) => {
+    const queue = [rootId];
+    depth.set(rootId, 0);
+    for (let index = 0; index < queue.length; index += 1) {
+      const nodeId = queue[index];
+      if (nodeId === undefined) continue;
+      const childDepth = (depth.get(nodeId) ?? 0) + 1;
+      for (const target of outgoing.get(nodeId) ?? []) {
+        if (depth.has(target)) continue;
+        depth.set(target, childDepth);
+        queue.push(target);
+      }
+    }
+  };
+
+  for (const { id } of document.nodes) {
+    if (incomingCount.get(id) === 0 && !depth.has(id)) placeComponent(id);
+  }
+  // A component may be a pure cycle with no root. Seeding its first node still
+  // produces a stable, readable tree while preserving the cycle's edges.
+  for (const { id } of document.nodes) {
+    if (!depth.has(id)) placeComponent(id);
+  }
+
+  const levels = new Map<number, Array<string>>();
+  for (const { id } of document.nodes) {
+    const nodeDepth = depth.get(id) ?? 0;
+    const level = levels.get(nodeDepth) ?? [];
+    level.push(id);
+    levels.set(nodeDepth, level);
+  }
+  const widestLevel = Math.max(1, ...Array.from(levels.values(), ({ length }) => length));
+  const positions = new Map<string, { x: number; y: number }>();
+  for (const [nodeDepth, ids] of levels) {
+    const leftOffset = ((widestLevel - ids.length) * 320) / 2;
+    ids.forEach((id, index) => {
+      positions.set(id, { x: 80 + leftOffset + index * 320, y: 40 + nodeDepth * 220 });
+    });
+  }
+
+  return {
+    ...document,
+    nodes: document.nodes.map((node) => ({
+      ...node,
+      position: positions.get(node.id) ?? node.position,
+    })),
+  };
+}
+
 /** Apply an edit to a node's free-text label or description field. */
 export function updateWorkflowNodeText(
   node: WorkflowNode,

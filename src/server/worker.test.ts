@@ -144,7 +144,13 @@ describe("worker", () => {
     expect(run).toHaveBeenCalledWith(
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
       expect.objectContaining({
-        messages: expect.any(Array),
+        messages: expect.arrayContaining([
+          expect.objectContaining({
+            content: expect.stringMatching(
+              /COMPLETE WORKFLOW JSON SCHEMA AND OPTION CATALOG[\s\S]*"type": "workers-observability"[\s\S]*"runtime": "sandbox" or "container"[\s\S]*CURRENT WORKFLOW/u,
+            ),
+          }),
+        ]),
         response_format: { type: "json_object" },
         max_tokens: 8192,
         temperature: 0.2,
@@ -215,9 +221,57 @@ describe("worker", () => {
     });
   });
 
-  it("does not apply an invalid AI workflow edit", async () => {
+  it("keeps repairing an invalid AI workflow edit until it is valid", async () => {
     const { env, run } = createEnv();
     run.mockResolvedValueOnce({
+      response: JSON.stringify({ message: "Done", source: '{"schemaVersion":1}' }),
+    });
+    run.mockResolvedValueOnce({
+      response: JSON.stringify({ message: "Still broken", source: '{"schemaVersion":1}' }),
+    });
+    run.mockResolvedValueOnce({
+      response: JSON.stringify({
+        message: "Repaired",
+        source: JSON.parse(INITIAL_WORKFLOW_SOURCE.replace(/^\/\/.*\n/u, "")),
+      }),
+    });
+    const response = await worker.fetch(
+      new Request("https://example.com/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: INITIAL_WORKFLOW_SOURCE,
+          messages: [{ role: "user", content: "Break it" }],
+        }),
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      message: "Done",
+      source: expect.stringContaining('"schemaVersion": 1'),
+    });
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(run).toHaveBeenLastCalledWith(
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      expect.objectContaining({
+        messages: expect.arrayContaining([
+          expect.objectContaining({
+            content: expect.stringMatching(
+              /VALIDATION ERROR[\s\S]*CURRENT VALID WORKFLOW[\s\S]*COMPLETE WORKFLOW JSON SCHEMA AND OPTION CATALOG/u,
+            ),
+          }),
+        ]),
+        temperature: 0.1,
+      }),
+      { gateway: { id: "test-gateway" } },
+    );
+  });
+
+  it("does not apply an invalid AI workflow when its repair is also invalid", async () => {
+    const { env, run } = createEnv();
+    run.mockResolvedValue({
       response: JSON.stringify({ message: "Done", source: '{"schemaVersion":1}' }),
     });
     const response = await worker.fetch(
@@ -233,5 +287,9 @@ describe("worker", () => {
     );
 
     expect(response.status).toBe(422);
+    expect(run).toHaveBeenCalledTimes(4);
+    await expect(response.json()).resolves.toEqual({
+      error: "The model proposed an invalid workflow and could not repair it after 3 attempts",
+    });
   });
 });
