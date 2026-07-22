@@ -128,4 +128,18 @@ describe("workflow document", () => {
 
     expect(roundTrip).toEqual(parsed);
   });
+
+  it("starts with a Jira triage cycle", () => {
+    const parsed = parseWorkflowDocument(INITIAL_WORKFLOW_SOURCE);
+    if (Result.isFailure(parsed)) throw parsed.failure;
+
+    expect(parsed.success.edges).toContainEqual({
+      id: "logs-decide",
+      source: "output-logs",
+      target: "connector-decide",
+    });
+    expect(parsed.success.nodes.find(({ id }) => id === "connector-kimi")).toMatchObject({
+      data: { prompt: "make a log query" },
+    });
+  });
 });

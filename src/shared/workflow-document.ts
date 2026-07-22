@@ -123,22 +123,12 @@ export function makeWorkflowNode(
 export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of truth for the canvas.
 {
   "schemaVersion": 1,
-  "name": "Weekly issue report",
+  "name": "Jira triage cycle",
   "nodes": [
-    {
-      "id": "trigger-manual",
-      "type": "trigger",
-      "position": { "x": 280, "y": 40 },
-      "data": {
-        "label": "Manual trigger",
-        "description": "Start this workflow on demand",
-        "trigger": { "type": "manual", "payload": "{}" }
-      }
-    },
     {
       "id": "input-jira",
       "type": "input",
-      "position": { "x": 280, "y": 200 },
+      "position": { "x": 360, "y": 20 },
       "data": {
         "label": "Jira issues",
         "description": "Import issues matching a JQL query",
@@ -150,33 +140,70 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
       }
     },
     {
-      "id": "connector-summary",
+      "id": "connector-decide",
       "type": "connector",
-      "position": { "x": 280, "y": 360 },
+      "position": { "x": 360, "y": 180 },
       "data": {
-        "label": "Summarize issues",
-        "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        "prompt": "Summarize the supplied issues as a concise weekly update.",
-        "bindings": [
-          { "name": "issues", "sourceNodeId": "input-jira", "selector": "$" }
-        ]
+        "label": "Decide what to do next",
+        "model": "decision",
+        "prompt": "Decide whether to send an email or investigate the issue using logs.",
+        "bindings": []
       }
     },
     {
-      "id": "output-report",
+      "id": "output-email",
       "type": "output",
-      "position": { "x": 280, "y": 520 },
+      "position": { "x": 80, "y": 380 },
       "data": {
-        "label": "Markdown report",
-        "description": "Publish the transformed result",
+        "label": "Send email",
+        "description": "Email the Jira decision",
+        "output": {
+          "type": "emails",
+          "recipients": ["team@example.com"],
+          "subject": "Jira issue update"
+        }
+      }
+    },
+    {
+      "id": "connector-kimi",
+      "type": "connector",
+      "position": { "x": 640, "y": 380 },
+      "data": {
+        "label": "Kimi",
+        "model": "kimi",
+        "prompt": "make a log query",
+        "bindings": []
+      }
+    },
+    {
+      "id": "connector-datadog",
+      "type": "connector",
+      "position": { "x": 640, "y": 560 },
+      "data": {
+        "label": "Fetch from Datadog",
+        "model": "datadog",
+        "prompt": "Fetch logs from Datadog using the supplied query.",
+        "bindings": []
+      }
+    },
+    {
+      "id": "output-logs",
+      "type": "output",
+      "position": { "x": 360, "y": 720 },
+      "data": {
+        "label": "Logs",
+        "description": "Logs returned from Datadog",
         "output": { "type": "text", "format": "markdown" }
       }
     }
   ],
   "edges": [
-    { "id": "trigger-jira", "source": "trigger-manual", "target": "input-jira" },
-    { "id": "jira-summary", "source": "input-jira", "target": "connector-summary" },
-    { "id": "summary-report", "source": "connector-summary", "target": "output-report" }
+    { "id": "jira-decide", "source": "input-jira", "target": "connector-decide" },
+    { "id": "decide-email", "source": "connector-decide", "target": "output-email" },
+    { "id": "decide-kimi", "source": "connector-decide", "target": "connector-kimi" },
+    { "id": "kimi-datadog", "source": "connector-kimi", "target": "connector-datadog" },
+    { "id": "datadog-logs", "source": "connector-datadog", "target": "output-logs" },
+    { "id": "logs-decide", "source": "output-logs", "target": "connector-decide" }
   ]
 }
 `;
