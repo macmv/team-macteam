@@ -54,7 +54,7 @@ const PALETTE: ReadonlyArray<{
   { type: "input", label: "Input", mark: "↳", description: "Import source data" },
   {
     type: "connector",
-    label: "AI Connector",
+    label: "Connector",
     mark: "◇",
     description: "Transform data with an AI prompt",
   },
