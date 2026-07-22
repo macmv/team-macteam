@@ -66,6 +66,18 @@ const document: WorkflowDocument = {
       data: { label: "Text", description: "", output: { type: "text", format: "markdown" } },
     },
     {
+      id: "ai-review",
+      type: "connector",
+      position: { x: 200, y: 200 },
+      data: {
+        label: "AI review",
+        description: "",
+        model: "@cf/test/model",
+        prompt: "Review the report.",
+        bindings: [],
+      },
+    },
+    {
       id: "csv",
       type: "output",
       position: { x: 200, y: 50 },
@@ -107,6 +119,7 @@ const document: WorkflowDocument = {
     { id: "ai-csv", source: "ai", target: "csv" },
     { id: "ai-email", source: "ai", target: "email" },
     { id: "ai-site", source: "ai", target: "site" },
+    { id: "ai-review", source: "ai", target: "ai-review" },
   ],
 };
 
@@ -164,10 +177,16 @@ describe("WorkflowRunner", () => {
         site: { projectName: "weekly-report", deployment: { url: "https://deployment.pages.dev" } },
       },
     });
-    expect(stepDo).toHaveBeenCalledTimes(7);
+    expect(stepDo).toHaveBeenCalledTimes(8);
     expect(aiRun).toHaveBeenCalledWith(
       "@cf/test/model",
       expect.objectContaining({ prompt: expect.stringContaining('"TEAM-1"') }),
+    );
+    expect(aiRun).toHaveBeenCalledWith(
+      "@cf/test/model",
+      expect.objectContaining({
+        prompt: expect.stringContaining('"ai": "weekly report"'),
+      }),
     );
     expect(send).toHaveBeenCalledWith({
       from: "reports@example.com",

@@ -131,15 +131,27 @@ function sourceResult(results: NodeResults, sourceNodeId: string): JsonValue {
 
 async function runConnector(
   node: ConnectorNode,
+  document: WorkflowDocument,
   results: NodeResults,
   env: Env,
 ): Promise<JsonValue> {
-  const bindings = Object.fromEntries(
+  const explicitBindings = Object.fromEntries(
     node.data.bindings.map(({ name, sourceNodeId, selector }) => [
       name,
       selectValue(sourceResult(results, sourceNodeId), selector),
     ]),
   );
+  const explicitlyBoundSources = new Set(
+    node.data.bindings.map(({ sourceNodeId }) => sourceNodeId),
+  );
+  const connectedBindings = Object.fromEntries(
+    document.edges
+      .filter(
+        ({ source, target }) => target === node.id && !explicitlyBoundSources.has(source),
+      )
+      .map(({ source }) => [source, sourceResult(results, source)]),
+  );
+  const bindings = { ...connectedBindings, ...explicitBindings };
   const response = (await env.AI.run(node.data.model, {
     prompt: `${node.data.prompt}\n\nBindings:\n${JSON.stringify(bindings, null, 2)}`,
   })) as Record<string, unknown>;
@@ -343,7 +355,7 @@ export class WorkflowRunner extends WorkflowEntrypoint<Env, WorkflowRequest> {
               result = await runInput(node, this.env);
               break;
             case "connector":
-              result = await runConnector(node, results, this.env);
+              result = await runConnector(node, document, results, this.env);
               break;
             case "output":
               result = await runOutput(node, document, results, this.env);

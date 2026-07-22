@@ -103,7 +103,7 @@ export function makeWorkflowNode(
           description: "Transform bound inputs with a model",
           model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
           prompt: "Summarize the supplied issues as a concise weekly update.",
-          bindings: [{ name: "issues", sourceNodeId: "input-jira", selector: "$" }],
+          bindings: [],
         },
       };
     case "output":
