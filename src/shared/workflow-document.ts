@@ -460,7 +460,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
         "label": "Kimi",
         "connectorType": "ai-transform",
         "model": "kimi",
-        "prompt": "Return a JSON object with a non-empty query field and no other text.",
+        "prompt": "Return only a non-empty log query string with no wrapping JSON or other text.",
         "bindings": []
       }
     },

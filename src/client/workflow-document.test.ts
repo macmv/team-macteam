@@ -152,7 +152,9 @@ describe("workflow document", () => {
       target: "connector-decide",
     });
     expect(parsed.success.nodes.find(({ id }) => id === "connector-kimi")).toMatchObject({
-      data: { prompt: "Return a JSON object with a non-empty query field and no other text." },
+      data: {
+        prompt: "Return only a non-empty log query string with no wrapping JSON or other text.",
+      },
     });
     expect(parsed.success.nodes.find(({ id }) => id === "connector-decide")).toMatchObject({
       data: { model: "@cf/openai/gpt-oss-120b" },

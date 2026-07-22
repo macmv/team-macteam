@@ -13,6 +13,7 @@ vi.mock("cloudflare:workers", () => ({
 
 import type { WorkflowDocument } from "../shared/workflow-document.ts";
 import { AI_GATEWAY_AUTO_MODEL } from "../shared/workflow-schema.ts";
+import { CONNECTOR_SYSTEM_PROMPT } from "./connector-prompt.ts";
 import { SITE_AUTHORING_PROMPT } from "./site-authoring-prompt.ts";
 import type { Env } from "./worker.ts";
 import { WorkflowRunner, type WorkflowRequest } from "./workflow.ts";
@@ -197,7 +198,13 @@ describe("WorkflowRunner", () => {
     expect(aiRun).toHaveBeenCalledWith(
       "@cf/test/model",
       expect.objectContaining({
-        prompt: expect.stringContaining(SITE_AUTHORING_PROMPT),
+        messages: [
+          { role: "system", content: CONNECTOR_SYSTEM_PROMPT },
+          expect.objectContaining({
+            role: "user",
+            content: expect.stringContaining(SITE_AUTHORING_PROMPT),
+          }),
+        ],
         max_tokens: 1_024,
         reasoning_effort: "low",
       }),
@@ -208,6 +215,7 @@ describe("WorkflowRunner", () => {
         query: expect.objectContaining({
           model: AI_GATEWAY_AUTO_MODEL,
           messages: [
+            { role: "system", content: CONNECTOR_SYSTEM_PROMPT },
             expect.objectContaining({ content: expect.stringContaining("weekly report") }),
           ],
           max_tokens: 1_024,

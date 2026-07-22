@@ -129,7 +129,7 @@ ALL SUPPORTED NODE TYPES AND CONFIGURATION OPTIONS:
 2. connector data is exactly one of:
    - { "label": "non-empty string", "connectorType": "ai-transform", "model": "non-empty model name", "prompt": "non-empty string", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id", "selector": "string" }, ...] }
    - { "label": "non-empty string", "connectorType": "query-logs", "bindings": [{ "name": "non-empty string", "sourceNodeId": "existing node id", "selector": "string" }, ...] }
-   A query-logs connector accepts JSON shaped { "query": "non-empty string" } and returns a JSON list of demo logs.
+   A query-logs connector accepts a non-empty query string and returns a JSON list of demo logs.
 3. decider data: { "label": "non-empty string", "description": "string", "model": "non-empty model name", "prompt": "non-empty string" }
 4. output data: { "label": "non-empty string", "description": "string", "output": outputConfig }
    outputConfig is exactly one of:

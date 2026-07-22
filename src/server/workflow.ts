@@ -19,7 +19,7 @@ import {
 } from "../shared/workflow-schema.ts";
 import type { Env } from "./worker.ts";
 import type { WorkflowActionLog, WorkflowActionRecord } from "./worker.ts";
-import { buildConnectorPrompt } from "./connector-prompt.ts";
+import { buildConnectorPrompt, CONNECTOR_SYSTEM_PROMPT } from "./connector-prompt.ts";
 
 export type JsonValue =
   | null
@@ -74,10 +74,6 @@ async function responseJson(response: Response, action: string): Promise<JsonVal
     throw new Error(`${action} failed with HTTP ${response.status}: ${detail}`);
   }
   return (await response.json()) as JsonValue;
-}
-
-function isJsonRecord(value: JsonValue | undefined): value is { [key: string]: JsonValue } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function aiMessageContent(value: unknown): string {
@@ -302,19 +298,11 @@ async function runConnector(
   const bindings = { ...connectedBindings, ...explicitBindings };
   if (node.data.connectorType === "query-logs") {
     const values = Object.values(bindings);
-    const rawInput = values.length === 1 ? values[0]! : bindings;
-    let input: JsonValue = rawInput;
-    if (typeof rawInput === "string") {
-      try {
-        input = JSON.parse(rawInput) as JsonValue;
-      } catch {
-        throw new Error("Log query input must be valid JSON");
-      }
+    const input = values.length === 1 ? values[0]! : bindings;
+    if (typeof input !== "string" || input.trim() === "") {
+      throw new Error("Log query input must be a non-empty string");
     }
-    if (!isJsonRecord(input) || typeof input.query !== "string" || input.query.trim() === "") {
-      throw new Error('Log query input must have the shape {"query":"non-empty string"}');
-    }
-    emitLog({ type: "message", message: `Running demo log query: ${input.query}` });
+    emitLog({ type: "message", message: `Running demo log query: ${input}` });
     emitLog({ type: "message", message: `Returned ${DEMO_LOGS.length} demo logs` });
     return DEMO_LOGS;
   }
@@ -328,7 +316,10 @@ async function runConnector(
       headers: {},
       query: {
         model: AI_GATEWAY_AUTO_MODEL,
-        messages: [{ role: "user", content: prompt }],
+        messages: [
+          { role: "system", content: CONNECTOR_SYSTEM_PROMPT },
+          { role: "user", content: prompt },
+        ],
         max_tokens: 1_024,
         reasoning_effort: "low",
       },
@@ -341,7 +332,10 @@ async function runConnector(
     return result;
   }
   const response = (await env.AI.run(node.data.model, {
-    prompt,
+    messages: [
+      { role: "system", content: CONNECTOR_SYSTEM_PROMPT },
+      { role: "user", content: prompt },
+    ],
     max_tokens: 1_024,
     reasoning_effort: "low",
   })) as unknown;
