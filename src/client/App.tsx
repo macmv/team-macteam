@@ -464,7 +464,7 @@ function WorkflowEditor({
                 <SettingDropdown
                   value={selectedNode.data.input.type}
                   options={[
-                    { value: "jira", label: "Jira" },
+                    { value: "jira", label: "Demo issues" },
                     { value: "workers-observability", label: "Workers Observability" },
                   ]}
                   onChange={(value) => updateSelectedNode("inputType", value)}
@@ -472,13 +472,7 @@ function WorkflowEditor({
               </SettingField>
             )}
             {selectedNode.type === "input" && selectedNode.data.input.type === "jira" && (
-              <SettingField label="JQL">
-                <textarea
-                  rows={4}
-                  value={selectedNode.data.input.jql}
-                  onChange={(event) => updateSelectedNode("jql", event.target.value)}
-                />
-              </SettingField>
+              <p className="setting-help">Uses built-in demo issues. No Jira connection is made.</p>
             )}
             {selectedNode.type === "input" &&
               selectedNode.data.input.type === "workers-observability" && (

@@ -178,9 +178,6 @@ describe("WorkflowRunner", () => {
       const url = new URL(
         typeof input === "string" ? input : input instanceof URL ? input : input.url,
       );
-      if (url.hostname === "jira.example.com") {
-        return Response.json({ issues: [{ key: "TEAM-1" }] });
-      }
       if (url.pathname.endsWith("/workers/observability/telemetry/query")) {
         return Response.json({ result: { events: [{ message: "ok" }] } });
       }
@@ -249,10 +246,7 @@ describe("WorkflowRunner", () => {
       subject: "Report",
       text: "weekly report",
     });
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.objectContaining({ pathname: "/rest/api/3/search/jql" }),
-      { headers: { Accept: "application/json" } },
-    );
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("jira"))).toBe(false);
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/pages/projects/weekly-report/deployments"),
       expect.objectContaining({ method: "POST", body: expect.any(FormData) }),
@@ -310,7 +304,7 @@ describe("WorkflowRunner", () => {
         { id: "decide-done", source: "decide", target: "done" },
       ],
     };
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ issues: [{ key: "TEAM-1" }] }));
+    const fetchMock = vi.spyOn(globalThis, "fetch");
     const aiRun = vi
       .fn()
       .mockResolvedValueOnce({ response: JSON.stringify({ nextInstanceId: "loop" }) })
@@ -345,6 +339,7 @@ describe("WorkflowRunner", () => {
       "run 3 decider decide",
       "run 4 output done",
     ]);
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(aiRun).toHaveBeenCalledWith(
       "@cf/test/model",
       expect.objectContaining({

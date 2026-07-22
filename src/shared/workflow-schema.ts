@@ -20,13 +20,13 @@ export const SiteBinding = Schema.Struct({
 /** A binding exposed to a generated site. */
 export type SiteBinding = typeof SiteBinding.Type;
 
-/** Configuration for importing issues from Jira. */
+/** Legacy-compatible configuration for the built-in issue demo. */
 export const JiraInput = Schema.Struct({
   type: Schema.tag("jira"),
   url: Schema.URLFromString,
   jql: Schema.NonEmptyString,
 });
-/** Configuration for importing issues from Jira. */
+/** Legacy-compatible configuration for the built-in issue demo. */
 export type JiraInput = typeof JiraInput.Type;
 
 /** Configuration for querying Workers Observability. */

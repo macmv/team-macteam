@@ -12,7 +12,6 @@ import {
   type DeciderNode,
   type EmailsOutput,
   type InputNode,
-  type JiraInput,
   type OutputNode,
   SiteOutput as SiteOutputSchema,
   type SiteOutput,
@@ -75,13 +74,46 @@ function apiEndpoint(base: URL, path: string): URL {
   return url;
 }
 
-async function readJira(input: JiraInput): Promise<JsonValue> {
-  const url = apiEndpoint(input.url, "rest/api/3/search/jql");
-  url.searchParams.set("jql", input.jql);
-  url.searchParams.set("maxResults", "100");
-  url.searchParams.set("fields", "*all");
+const DEMO_ISSUES: JsonValue = {
+  issues: [
+    {
+      key: "DEMO-101",
+      fields: {
+        summary: "Improve onboarding checklist",
+        description: "Add setup verification and clearer first-run guidance.",
+        status: { name: "In Progress" },
+        priority: { name: "High" },
+        assignee: { displayName: "Maya Chen" },
+        labels: ["onboarding", "customer-experience"],
+      },
+    },
+    {
+      key: "DEMO-102",
+      fields: {
+        summary: "Investigate intermittent dashboard timeout",
+        description: "The analytics dashboard occasionally times out for larger accounts.",
+        status: { name: "To Do" },
+        priority: { name: "Highest" },
+        assignee: { displayName: "Jordan Lee" },
+        labels: ["reliability", "analytics"],
+      },
+    },
+    {
+      key: "DEMO-103",
+      fields: {
+        summary: "Publish July release notes",
+        description: "Summarize shipped workflow and reporting improvements.",
+        status: { name: "Done" },
+        priority: { name: "Medium" },
+        assignee: { displayName: "Priya Shah" },
+        labels: ["documentation"],
+      },
+    },
+  ],
+};
 
-  return responseJson(await fetch(url, { headers: { Accept: "application/json" } }), "Jira query");
+function readDemoIssues(): JsonValue {
+  return DEMO_ISSUES;
 }
 
 async function readWorkersObservability(
@@ -405,7 +437,7 @@ async function runOutput(
 async function runInput(node: InputNode, env: Env): Promise<JsonValue> {
   switch (node.data.input.type) {
     case "jira":
-      return readJira(node.data.input);
+      return readDemoIssues();
     case "workers-observability":
       return readWorkersObservability(node.data.input, env);
   }

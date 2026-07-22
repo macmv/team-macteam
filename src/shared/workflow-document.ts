@@ -276,8 +276,8 @@ export function makeWorkflowNode(
         type,
         position,
         data: {
-          label: "Jira issues",
-          description: "Import issues matching a JQL query",
+          label: "Demo issues",
+          description: "Use built-in issue data without an external connection",
           input: { type: "jira", url: new URL("https://jira.example.com"), jql: "project = TEAM" },
         },
       };
