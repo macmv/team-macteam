@@ -1,6 +1,6 @@
 import { Effect, Result, Schema } from "effect";
 import { SaveWorkflowSourceRequest, WorkflowSourceResponse } from "../shared/workflow-schema.ts";
-import { parseWorkflowDocument } from "../shared/workflow-document.ts";
+import { parseWorkflowDocument, serializeWorkflowDocument } from "../shared/workflow-document.ts";
 
 const BROWSER_COOKIE = "__Host-team_browser";
 const WORKFLOW_SOURCE_KEY = "workflowSource";
@@ -22,7 +22,80 @@ export type Env = {
   readonly EMAIL_FROM: string;
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
+  readonly AI_GATEWAY_ID?: string;
 };
+
+type AssistantMessage = { role: "user" | "assistant"; content: string };
+
+function extractAssistantJson(response: unknown): { message: string; source?: string } | undefined {
+  const text =
+    typeof response === "string"
+      ? response
+      : typeof response === "object" && response !== null && "response" in response
+        ? String(response.response)
+        : undefined;
+  if (text === undefined) return undefined;
+  try {
+    const value: unknown = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+    if (typeof value !== "object" || value === null || !("message" in value)) return undefined;
+    const source = (value as { source?: unknown }).source;
+    return { message: String(value.message), ...(typeof source === "string" ? { source } : {}) };
+  } catch {
+    return undefined;
+  }
+}
+
+async function handleAssistant(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST")
+    return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+  const body = (await request.json().catch(() => undefined)) as
+    | { messages?: unknown; source?: unknown }
+    | undefined;
+  if (body === undefined || typeof body.source !== "string" || !Array.isArray(body.messages))
+    return Response.json(
+      { error: "Request must include messages and workflow source" },
+      { status: 400 },
+    );
+  const parsed = parseWorkflowDocument(body.source);
+  if (Result.isFailure(parsed))
+    return Response.json({ error: "The current workflow is invalid" }, { status: 400 });
+  const messages = body.messages
+    .filter(
+      (item): item is AssistantMessage =>
+        typeof item === "object" &&
+        item !== null &&
+        ((item as AssistantMessage).role === "user" ||
+          (item as AssistantMessage).role === "assistant") &&
+        typeof (item as AssistantMessage).content === "string",
+    )
+    .slice(-12);
+  if (messages.length === 0)
+    return Response.json({ error: "At least one message is required" }, { status: 400 });
+
+  const system = `You are the AI copilot inside a visual workflow builder. You can answer questions and directly edit the workflow. The workflow schema is represented by the current valid JSON below. Preserve schemaVersion 1 and only use the node shapes already present. Inputs may be jira or workers-observability; connectors use a Workers AI model, prompt, and bindings; outputs may be text, csv, emails, or site. When asked to create or edit, return the COMPLETE updated workflow as JSON (not JSONC) in source. Keep node IDs unique, all edge endpoints valid, and lay nodes left-to-right. Respond ONLY with JSON shaped {"message":"brief explanation","source":"complete JSON string when changed"}. Omit source when no edit is needed.\n\nCURRENT WORKFLOW:\n${JSON.stringify(parsed.success)}`;
+  try {
+    const result = await env.AI.run(
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      { messages: [{ role: "system", content: system }, ...messages] },
+      env.AI_GATEWAY_ID === undefined ? undefined : { gateway: { id: env.AI_GATEWAY_ID } },
+    );
+    const answer = extractAssistantJson(result);
+    if (answer === undefined)
+      return Response.json({ error: "The model returned an unreadable response" }, { status: 502 });
+    if (answer.source !== undefined) {
+      const updated = parseWorkflowDocument(answer.source);
+      if (Result.isFailure(updated))
+        return Response.json(
+          { error: "The model proposed an invalid workflow; no changes were applied" },
+          { status: 422 },
+        );
+      answer.source = serializeWorkflowDocument(updated.success);
+    }
+    return Response.json(answer);
+  } catch {
+    return Response.json({ error: "The AI assistant is unavailable" }, { status: 502 });
+  }
+}
 
 class BrowserSessionRequestError extends Schema.TaggedErrorClass<BrowserSessionRequestError>()(
   "BrowserSessionRequestError",
@@ -247,6 +320,8 @@ export default {
     if (url.pathname.startsWith("/api/workflows/") && request.method === "GET") {
       return workflowInstances(request, env, decodeURIComponent(url.pathname.slice(15)));
     }
+
+    if (url.pathname === "/api/assistant") return handleAssistant(request, env);
 
     return env.ASSETS.fetch(request);
   },

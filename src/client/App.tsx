@@ -17,6 +17,7 @@ import { Effect, Result } from "effect";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { loadBrowserWorkflow, saveBrowserWorkflow } from "./browser-workflow.ts";
 import { renderSitePreview } from "./site-preview.ts";
+import { WorkflowChat } from "./WorkflowChat.tsx";
 import { fromFlowNode, StepNode, toFlowNode, type FlowNode } from "./StepNode.tsx";
 import {
   INITIAL_WORKFLOW_SOURCE,
@@ -228,6 +229,8 @@ type WorkflowEditorProps = {
   readonly onShowSourceChange: (showSource: boolean) => void;
   readonly onTrigger: (payload: string) => Promise<void>;
   readonly triggerState: "idle" | "starting" | "started" | "error";
+  readonly showAssistant: boolean;
+  readonly onShowAssistantChange: (showAssistant: boolean) => void;
 };
 
 function WorkflowEditor({
@@ -237,6 +240,8 @@ function WorkflowEditor({
   onShowSourceChange,
   onTrigger,
   triggerState,
+  showAssistant,
+  onShowAssistantChange,
 }: WorkflowEditorProps) {
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
@@ -401,7 +406,29 @@ function WorkflowEditor({
       </section>
 
       <aside className="source panel">
-        {!showSource && selectedNode !== undefined ? (
+        <div className="right-tabs" role="tablist" aria-label="Right panel">
+          <button
+            className={!showAssistant ? "is-active" : ""}
+            type="button"
+            role="tab"
+            aria-selected={!showAssistant}
+            onClick={() => onShowAssistantChange(false)}
+          >
+            Editor
+          </button>
+          <button
+            className={showAssistant ? "is-active" : ""}
+            type="button"
+            role="tab"
+            aria-selected={showAssistant}
+            onClick={() => onShowAssistantChange(true)}
+          >
+            <span aria-hidden="true">✦</span> AI assistant
+          </button>
+        </div>
+        {showAssistant ? (
+          <WorkflowChat source={source} onSourceChange={onSourceChange} />
+        ) : !showSource && selectedNode !== undefined ? (
           <div className="node-settings">
             <div className="node-settings__header">
               <h2>{selectedNode.data.label}</h2>
@@ -926,6 +953,7 @@ function SitesPage({ source }: { readonly source: string }) {
 export function App() {
   const [source, setSource] = useState(INITIAL_WORKFLOW_SOURCE);
   const [showSource, setShowSource] = useState(false);
+  const [showAssistant, setShowAssistant] = useState(false);
   const [persistenceState, setPersistenceState] = useState<PersistenceState>("loading");
   const [isHydrated, setIsHydrated] = useState(false);
   const [page, setPage] = useState<"builder" | "instances" | "sites">("builder");
@@ -1016,7 +1044,13 @@ export function App() {
                     ? "Durable Object unavailable"
                     : "Saved for this browser"}
             </span>
-            <button type="button" onClick={() => setShowSource((visible) => !visible)}>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAssistant(false);
+                setShowSource((visible) => !visible);
+              }}
+            >
               {showSource ? "Close source" : "Source"}
             </button>
             <button type="button" onClick={() => setSource(INITIAL_WORKFLOW_SOURCE)}>
@@ -1038,6 +1072,8 @@ export function App() {
             onShowSourceChange={setShowSource}
             onTrigger={triggerWorkflow}
             triggerState={triggerState}
+            showAssistant={showAssistant}
+            onShowAssistantChange={setShowAssistant}
           />
         </ReactFlowProvider>
       )}

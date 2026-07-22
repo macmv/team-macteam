@@ -12,12 +12,17 @@ function createEnv(source: string | null = INITIAL_WORKFLOW_SOURCE) {
   const status = vi.fn(() => Promise.resolve({ status: "running" }));
   const create = vi.fn(() => Promise.resolve({ id: "workflow-123", status }));
   const workflowGet = vi.fn(() => Promise.resolve({ id: "workflow-123", status }));
+  const run = vi.fn(() =>
+    Promise.resolve({ response: JSON.stringify({ message: "I updated the workflow.", source }) }),
+  );
   const env = {
     ASSETS: { fetch: () => Promise.resolve(new Response("client")) },
     BROWSER_SESSION: { idFromName, get },
     WORKFLOW: { create, get: workflowGet },
+    AI: { run },
+    AI_GATEWAY_ID: "test-gateway",
   } as unknown as Env;
-  return { env, fetch, get, idFromName, create, workflowGet };
+  return { env, fetch, get, idFromName, create, workflowGet, run };
 }
 
 describe("worker", () => {
@@ -96,5 +101,51 @@ describe("worker", () => {
 
     expect(response.status).toBe(400);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("edits a workflow through Workers AI and AI Gateway", async () => {
+    const { env, run } = createEnv();
+    const response = await worker.fetch(
+      new Request("https://example.com/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: INITIAL_WORKFLOW_SOURCE,
+          messages: [{ role: "user", content: "Rename this workflow" }],
+        }),
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      message: "I updated the workflow.",
+      source: expect.stringContaining('"schemaVersion": 1'),
+    });
+    expect(run).toHaveBeenCalledWith(
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      expect.objectContaining({ messages: expect.any(Array) }),
+      { gateway: { id: "test-gateway" } },
+    );
+  });
+
+  it("does not apply an invalid AI workflow edit", async () => {
+    const { env, run } = createEnv();
+    run.mockResolvedValueOnce({
+      response: JSON.stringify({ message: "Done", source: '{"schemaVersion":1}' }),
+    });
+    const response = await worker.fetch(
+      new Request("https://example.com/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: INITIAL_WORKFLOW_SOURCE,
+          messages: [{ role: "user", content: "Break it" }],
+        }),
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(422);
   });
 });

@@ -14,7 +14,7 @@
     "not_found_handling": "single-page-application",
   },
   "observability": { "enabled": true },
-  "vars": { "EMAIL_FROM": "team-macteam@byron.land" },
+  "vars": { "EMAIL_FROM": "team-macteam@byron.land", "AI_GATEWAY_ID": "team-macteam" },
   "ai": { "binding": "AI" },
   "send_email": [{ "name": "SEND_EMAIL", "allowed_sender_addresses": ["team-macteam@byron.land"] }],
   "workflows": [
