@@ -4,6 +4,7 @@
   "categories": { "correctness": "error", "suspicious": "warn", "pedantic": "warn" },
   "rules": {
     "react-hooks/exhaustive-deps": "warn",
+    "no-underscore-dangle": ["warn", { "allow": ["_tag"] }],
     "typescript/consistent-type-imports": "error",
     "import/no-cycle": "error",
     "react/react-in-jsx-scope": "off",
