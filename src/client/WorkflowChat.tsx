@@ -75,7 +75,7 @@ export function WorkflowChat({ source, onSourceChange }: WorkflowChatProps) {
           ✦
         </span>
         <div>
-          <strong>Workflow AI</strong>
+          <strong>CascadeAI</strong>
           <span>Powered through AI Gateway</span>
         </div>
       </div>

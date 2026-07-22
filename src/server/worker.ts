@@ -126,12 +126,20 @@ ALL SUPPORTED NODE TYPES AND CONFIGURATION OPTIONS:
 
 Do not add properties or enum values absent from this catalog. Every edge endpoint and every connector/site binding sourceNodeId must reference a node in nodes.`;
 
-function assistantSystemPrompt(mode: AssistantMode, workflow: unknown): string {
-  const context = `This product is a visual Cloudflare workflow builder. Its canvas is backed by a versioned JSON/JSONC document. It supports manual, scheduled, and reactive triggers; Jira and Workers Observability inputs; Workers AI connector and decider nodes; and text, CSV, email, and generated-site outputs.\n\nCURRENT WORKFLOW:\n${JSON.stringify(workflow, null, 2)}`;
+function assistantSystemPrompt(
+  mode: AssistantMode,
+  workflow: unknown,
+  validationError?: string,
+): string {
+  const invalidWorkflowInstruction =
+    validationError === undefined
+      ? ""
+      : `\n\nTHE CURRENT WORKFLOW IS INVALID. Repair it while applying the user's request. The response must be a complete valid workflow.\nVALIDATION ERROR:\n${validationError}`;
+  const context = `This product is a visual Cloudflare workflow builder. Its canvas is backed by a versioned JSON/JSONC document. It supports manual, scheduled, and reactive triggers; Jira and Workers Observability inputs; Workers AI connector and decider nodes; and text, CSV, email, and generated-site outputs.\n\nCURRENT WORKFLOW${validationError === undefined ? "" : " (RAW INVALID JSONC)"}:\n${typeof workflow === "string" ? workflow : JSON.stringify(workflow, null, 2)}${invalidWorkflowInstruction}`;
   if (mode === "text") {
     return `You are the knowledgeable text assistant inside this workflow builder. Answer the user's questions clearly using the product context and current workflow below. Explain possible edits, but do not claim to apply changes and do not generate a replacement workflow unless explicitly asked to show an example. Respond ONLY with JSON shaped {"message":"your answer"}; never include source.\n\n${context}`;
   }
-  return `You are the workflow-generation assistant inside this visual workflow builder. Create or edit workflows from natural-language requests. If essential details are ambiguous and different choices would materially change the workflow, ask one concise clarifying question and respond ONLY with {"message":"your question","clarification":true}; do not include source. Otherwise, return the COMPLETE updated workflow, never a patch or fragment. Preserve schemaVersion 1, use unique node and edge IDs, ensure every edge endpoint and binding sourceNodeId exists, and organize nodes as a top-down tree with branches spaced apart. Use valid absolute URLs and use @cf/meta/llama-3.3-70b-instruct-fp8-fast as the default AI model. Do not invent fields or node types. Respond ONLY with JSON shaped {"message":"brief summary","source":{the complete workflow as a nested JSON object}}. Never encode source as a string. The source field is required for every non-clarification response.\n\n${WORKFLOW_SCHEMA_PROMPT}\n\n${context}`;
+  return `You are the workflow-generation assistant inside this visual workflow builder. Create or edit workflows from natural-language requests. If the current workflow is invalid, repair it as part of the requested edit instead of refusing the request. If essential details are ambiguous and different choices would materially change the workflow, ask one concise clarifying question and respond ONLY with {"message":"your question","clarification":true}; do not include source. Otherwise, return the COMPLETE updated workflow, never a patch or fragment. Preserve schemaVersion 1, use unique node and edge IDs, ensure every edge endpoint and binding sourceNodeId exists, and organize nodes as a top-down tree with branches spaced apart. Use valid absolute URLs and use @cf/meta/llama-3.3-70b-instruct-fp8-fast as the default AI model. Do not invent fields or node types. Respond ONLY with JSON shaped {"message":"brief summary","source":{the complete workflow as a nested JSON object}}. Never encode source as a string. The source field is required for every non-clarification response.\n\n${WORKFLOW_SCHEMA_PROMPT}\n\n${context}`;
 }
 
 function workflowRepairPrompt(
@@ -199,8 +207,6 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
       { status: 400 },
     );
   const parsed = parseWorkflowDocument(body.source);
-  if (Result.isFailure(parsed))
-    return Response.json({ error: "The current workflow is invalid" }, { status: 400 });
   const messages = body.messages
     .filter(
       (item): item is AssistantMessage =>
@@ -217,7 +223,9 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
   const mode: AssistantMode = body.mode === "text" ? "text" : "workflow";
   if (body.mode !== undefined && body.mode !== "workflow" && body.mode !== "text")
     return Response.json({ error: "Assistant mode must be workflow or text" }, { status: 400 });
-  const system = assistantSystemPrompt(mode, parsed.success);
+  const currentWorkflow = Result.isSuccess(parsed) ? parsed.success : body.source;
+  const currentValidationError = Result.isFailure(parsed) ? parsed.failure.message : undefined;
+  const system = assistantSystemPrompt(mode, currentWorkflow, currentValidationError);
   try {
     const result = await env.AI.run(
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -250,7 +258,7 @@ async function handleAssistant(request: Request, env: Env): Promise<Response> {
               {
                 role: "system",
                 content: workflowRepairPrompt(
-                  parsed.success,
+                  currentWorkflow,
                   proposedSource,
                   updated.failure.message,
                 ),

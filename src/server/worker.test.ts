@@ -197,6 +197,48 @@ describe("worker", () => {
     );
   });
 
+  it("lets CascadeAI repair and edit an invalid current workflow", async () => {
+    const { env, run } = createEnv();
+    run.mockResolvedValueOnce({
+      response: JSON.stringify({
+        message: "I repaired and updated the workflow.",
+        source: JSON.parse(INITIAL_WORKFLOW_SOURCE.replace(/^\/\/.*\n/u, "")),
+      }),
+    });
+    const invalidSource = '{"schemaVersion":1,"name":"Broken"}';
+    const response = await worker.fetch(
+      new Request("https://example.com/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: invalidSource,
+          mode: "workflow",
+          messages: [{ role: "user", content: "Add an email output" }],
+        }),
+      }),
+      env,
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      message: "I repaired and updated the workflow.",
+      source: expect.stringContaining('"schemaVersion": 1'),
+    });
+    expect(run).toHaveBeenCalledWith(
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      expect.objectContaining({
+        messages: expect.arrayContaining([
+          expect.objectContaining({
+            content: expect.stringMatching(
+              /CURRENT WORKFLOW \(RAW INVALID JSONC\)[\s\S]*"name":"Broken"[\s\S]*THE CURRENT WORKFLOW IS INVALID[\s\S]*VALIDATION ERROR/u,
+            ),
+          }),
+        ]),
+      }),
+      { gateway: { id: "test-gateway" } },
+    );
+  });
+
   it("answers in text mode without applying workflow source", async () => {
     const { env, run } = createEnv();
     run.mockResolvedValueOnce({
