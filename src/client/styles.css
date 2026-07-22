@@ -953,7 +953,15 @@ button {
   left: 18px;
   z-index: 5;
   margin: 0;
+  border-color: #c81e1e;
+  background: #c81e1e;
+  color: #ffffff;
   box-shadow: 0 -12px 0 #ffffff;
+}
+
+.delete-button:hover {
+  border-color: #991b1b;
+  background: #991b1b;
 }
 
 .node-settings {

@@ -140,6 +140,7 @@ function WorkflowEditor({
   const parsed = useMemo(() => parseWorkflowDocument(source), [source]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>();
+  const [deleteConfirmationNodeId, setDeleteConfirmationNodeId] = useState<string>();
   const [editingConnections, setEditingConnections] = useState(false);
   const [previewNodeId, setPreviewNodeId] = useState<string>();
   const [registryUpload, setRegistryUpload] = useState<"idle" | "uploading" | "uploaded" | "error">(
@@ -282,6 +283,16 @@ function WorkflowEditor({
     });
     setSelectedNodeId(undefined);
   }, [document, selectedNode, updateDocument]);
+
+  const confirmDeleteSelectedNode = useCallback(() => {
+    if (selectedNode === undefined) return;
+    if (deleteConfirmationNodeId !== selectedNode.id) {
+      setDeleteConfirmationNodeId(selectedNode.id);
+      return;
+    }
+    deleteSelectedNode();
+    setDeleteConfirmationNodeId(undefined);
+  }, [deleteConfirmationNodeId, deleteSelectedNode, selectedNode]);
 
   const deleteSelectedEdge = useCallback(() => {
     if (document === undefined || selectedEdgeId === undefined) return;
@@ -816,8 +827,12 @@ function WorkflowEditor({
                 </SettingField>
               </>
             )}
-            <button className="delete-button" type="button" onClick={deleteSelectedNode}>
-              Delete step
+            <button
+              className="delete-button"
+              type="button"
+              onClick={confirmDeleteSelectedNode}
+            >
+              {deleteConfirmationNodeId === selectedNode.id ? "Confirm delete" : "Delete this step"}
             </button>
           </div>
         ) : showSource ? (
