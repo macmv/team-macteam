@@ -12,6 +12,7 @@ import {
   useReactFlow,
   type EdgeChange,
   type NodeChange,
+  type OnNodeDrag,
 } from "@xyflow/react";
 import { createSmartEdge } from "@tisoap/react-flow-smart-edge";
 import { Effect, Result } from "effect";
@@ -19,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { loadBrowserWorkflow, saveBrowserWorkflow } from "./browser-workflow.ts";
 import { renderSitePreview } from "./site-preview.ts";
 import { WorkflowChat } from "./WorkflowChat.tsx";
-import { fromFlowNode, StepNode, toFlowNode, type FlowNode } from "./StepNode.tsx";
+import { StepNode, toFlowNode, type FlowNode } from "./StepNode.tsx";
 import { AI_GATEWAY_AUTO_MODEL } from "../shared/workflow-schema.ts";
 import {
   INITIAL_WORKFLOW_SOURCE,
@@ -305,14 +306,19 @@ function WorkflowEditor({
         ({ type }) => type === "position" || type === "dimensions" || type === "select",
       );
       if (visualChanges.length > 0) setFlowNodes((nodes) => applyNodeChanges(visualChanges, nodes));
-      const persistedChanges = changes.filter(
-        (change) => change.type === "position" && change.dragging !== true,
-      );
-      if (persistedChanges.length === 0) return;
-      const nodes = applyNodeChanges(persistedChanges, document.nodes.map(toFlowNode)).map(
-        fromFlowNode,
-      );
-      updateDocument({ ...document, nodes });
+    },
+    [document],
+  );
+
+  const onNodeDragStop = useCallback<OnNodeDrag<FlowNode>>(
+    (_event, movedNode) => {
+      if (document === undefined) return;
+      updateDocument({
+        ...document,
+        nodes: document.nodes.map((node) =>
+          node.id === movedNode.id ? { ...node, position: movedNode.position } : node,
+        ),
+      });
     },
     [document, updateDocument],
   );
@@ -447,6 +453,7 @@ function WorkflowEditor({
             edgeTypes={EDGE_TYPES}
             defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
             onNodesChange={onNodesChange}
+            onNodeDragStop={onNodeDragStop}
             onEdgesChange={onEdgesChange}
             onDrop={onDrop}
             onDragOver={(event) => {
