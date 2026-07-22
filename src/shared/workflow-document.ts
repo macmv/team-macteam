@@ -118,7 +118,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
     {
       "id": "input-jira",
       "type": "input",
-      "position": { "x": 40, "y": 180 },
+      "position": { "x": 280, "y": 40 },
       "data": {
         "label": "Jira issues",
         "description": "Import issues matching a JQL query",
@@ -132,7 +132,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
     {
       "id": "connector-summary",
       "type": "connector",
-      "position": { "x": 340, "y": 180 },
+      "position": { "x": 280, "y": 200 },
       "data": {
         "label": "Summarize issues",
         "description": "Create a concise weekly update",
@@ -146,7 +146,7 @@ export const INITIAL_WORKFLOW_SOURCE = `// This JSONC document is the source of 
     {
       "id": "output-report",
       "type": "output",
-      "position": { "x": 650, "y": 180 },
+      "position": { "x": 280, "y": 360 },
       "data": {
         "label": "Markdown report",
         "description": "Publish the transformed result",

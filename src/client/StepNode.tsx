@@ -50,7 +50,7 @@ function nodeDetail(node: WorkflowNode): string {
 export function StepNode({ data, selected, type }: NodeProps<FlowNode>) {
   return (
     <article className={`step-node${selected ? " is-selected" : ""}`}>
-      <Handle type="target" position={Position.Left} />
+      <Handle type="target" position={Position.Top} />
       <span className="step-node__mark" aria-hidden="true">
         {NODE_MARKS[type]}
       </span>
@@ -61,7 +61,7 @@ export function StepNode({ data, selected, type }: NodeProps<FlowNode>) {
         <strong>{data.label}</strong>
         <span>{data.description}</span>
       </span>
-      <Handle type="source" position={Position.Right} />
+      <Handle type="source" position={Position.Bottom} />
     </article>
   );
 }
