@@ -336,9 +336,7 @@ function WorkflowEditor({
         {!showSource && selectedNode !== undefined ? (
           <div className="node-settings">
             <div className="node-settings__header">
-              <span>{selectedNode.type}</span>
               <h2>{selectedNode.data.label}</h2>
-              <small>{selectedNode.id}</small>
             </div>
             <SettingField label="Name">
               <input

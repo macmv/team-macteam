@@ -253,13 +253,6 @@ button {
   border-bottom: 1px solid #111111;
   padding-bottom: 18px;
 }
-.node-settings__header span,
-.node-settings__header small {
-  color: #777777;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9px;
-  text-transform: uppercase;
-}
 .node-settings__header h2 {
   margin: 0;
   font-size: 20px;
@@ -339,6 +332,14 @@ button {
   background: #ffffff;
   padding: 12px;
   box-shadow: 3px 3px 0 rgb(0 0 0 / 10%);
+}
+
+.react-flow__node-input,
+.react-flow__node-output {
+  width: auto;
+  border: 0;
+  background: transparent;
+  padding: 0;
 }
 
 .step-node.is-selected {
